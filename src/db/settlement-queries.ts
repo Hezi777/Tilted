@@ -50,6 +50,16 @@ export interface SettlementState {
   resolution: MismatchResolution | null;
 }
 
+/**
+ * Who is asking, so the screen can lead with their own line ("עליך להעביר ₪80 ל-X").
+ * Resolved server-side from the session: a shared-seat member gets the seat's player id
+ * and `viewerIsHost: false`, the same as everywhere else (`resolveSeatActor`).
+ */
+export interface SettlementViewer {
+  viewerPlayerId: string | null;
+  viewerIsHost: boolean;
+}
+
 export class SettlementUnavailableError extends Error {
   constructor(message = "הסגירה טרם הושלמה") {
     super(message);

@@ -38,7 +38,6 @@ import {
   CopyIcon as HgCopy,
   CrownIcon as HgCrown,
   Delete02Icon as HgDelete02,
-  ExternalLinkIcon as HgExternalLink,
   FlameIcon as HgFlame,
   HistoryIcon as HgHistory,
   HomeIcon as HgHome,
@@ -46,8 +45,8 @@ import {
   LoaderIcon as HgLoader,
   LogOutIcon as HgLogOut,
   MinusIcon as HgMinus,
+  MoreHorizontalIcon as HgMoreHorizontal,
   MoreVerticalIcon as HgMoreVertical,
-  MusicIcon as HgMusic,
   OctagonXIcon as HgOctagonX,
   PencilIcon as HgPencil,
   PlusIcon as HgPlus,
@@ -102,13 +101,13 @@ export const CircleCheckIcon = bind(HgCircleCheck, "CircleCheckIcon");
 export const ClubIcon = bind(HgClub, "ClubIcon");
 export const CopyIcon = bind(HgCopy, "CopyIcon");
 export const CrownIcon = bind(HgCrown, "CrownIcon");
-export const ExternalLinkIcon = bind(HgExternalLink, "ExternalLinkIcon");
 export const FlameIcon = bind(HgFlame, "FlameIcon");
 export const HistoryIcon = bind(HgHistory, "HistoryIcon");
 export const HomeIcon = bind(HgHome, "HomeIcon");
 export const InfoIcon = bind(HgInfo, "InfoIcon");
 export const LogOutIcon = bind(HgLogOut, "LogOutIcon");
 export const MinusIcon = bind(HgMinus, "MinusIcon");
+export const MoreHorizontalIcon = bind(HgMoreHorizontal, "MoreHorizontalIcon");
 export const MoreVerticalIcon = bind(HgMoreVertical, "MoreVerticalIcon");
 export const OctagonXIcon = bind(HgOctagonX, "OctagonXIcon");
 export const PencilIcon = bind(HgPencil, "PencilIcon");
@@ -128,7 +127,6 @@ export const XIcon = bind(HgX, "XIcon");
 export const Clock3Icon = bind(HgClock, "Clock3Icon");
 export const Link2OffIcon = bind(HgUnlink, "Link2OffIcon");
 export const Loader2Icon = bind(HgLoader, "Loader2Icon");
-export const Music2Icon = bind(HgMusic, "Music2Icon");
 export const Settings2Icon = bind(HgSettings, "Settings2Icon");
 export const Share2Icon = bind(HgShare, "Share2Icon");
 export const SpadeIcon = bind(HgSpades, "SpadeIcon");

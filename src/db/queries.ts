@@ -8,7 +8,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   buyIns,
@@ -26,7 +26,7 @@ import { generateRoomCode } from "@/lib/codes";
 import { avatarKeyForPlayer } from "@/lib/avatar";
 import { MAX_SEATS } from "@/lib/seat-layout";
 import { getActorForGame } from "@/db/cashout-queries";
-import { getPeopleWhoPlayedWith } from "@/db/identity-queries";
+import { getPeopleForRoster } from "@/db/people-roster-queries";
 import { AuthzError, requireHost } from "@/lib/authz";
 import type { GameSummary, GameStatus, PersonSummary } from "@/lib/api";
 
@@ -67,7 +67,13 @@ export async function getGamesForDevice(
   const seatedGameIds = await db
     .selectDistinct({ gameId: players.gameId })
     .from(players)
-    .where(and(eq(players.deviceId, deviceId), isNull(players.deletedAt)));
+    .where(and(
+      isNull(players.deletedAt),
+      or(
+        eq(players.deviceId, deviceId),
+        sql`exists (select 1 from seat_members sm where sm.player_id = players.id and sm.person_id = ${deviceId})`,
+      ),
+    ));
 
   if (seatedGameIds.length === 0) return [];
 
@@ -80,6 +86,7 @@ export async function getGamesForDevice(
       status: games.status,
       createdAt: games.createdAt,
       closedAt: games.closedAt,
+      isHost: sql<boolean>`coalesce(bool_or(${players.personId} = ${deviceId} and ${players.isHost}), false)`,
       playerCount: sql<number>`count(distinct ${players.id})`,
       pot: sql<number>`coalesce(sum(${buyIns.amount}), 0)`,
     })
@@ -101,11 +108,34 @@ export async function getGamesForDevice(
     .groupBy(games.id)
     .orderBy(desc(games.createdAt));
 
+  // Faces for the home screen's open-table card. Only the games still in play need them,
+  // so a closed night costs nothing, and a home with no open table skips the read.
+  const liveIds = rows
+    .filter((row) => row.status === "active" || row.status === "settling")
+    .map((row) => row.id);
+  const seatRows =
+    liveIds.length === 0
+      ? []
+      : await db
+          .select({
+            gameId: players.gameId,
+            personId: players.personId,
+            name: players.name,
+            avatarKey: players.avatarKey,
+          })
+          .from(players)
+          .where(and(inArray(players.gameId, liveIds), isNull(players.deletedAt)))
+          .orderBy(players.seatOrder);
+
   return rows.map((row) => ({
     id: row.id,
     code: row.code,
     name: row.name,
     location: row.location,
+    isHost: row.isHost,
+    seats: seatRows
+      .filter((seat) => seat.gameId === row.id)
+      .map((seat) => ({ personId: seat.personId, name: seat.name, avatarKey: seat.avatarKey })),
     status: row.status as GameStatus,
     createdAt: row.createdAt.toISOString(),
     closedAt: row.closedAt ? row.closedAt.toISOString() : null,
@@ -183,6 +213,8 @@ export interface CreateGameInput {
   location?: string;
   /** Who may enter results at the end (requirements item 4). */
   resultEntry?: "host_only" | "players";
+  /** Who sees the table in their lobby. Defaults to the column default, 'friends'. */
+  visibility?: "friends" | "private";
   notes?: string;
   chipSetId?: string | null;
   /** Agorot. Converted from shekels on the client via src/lib/money.ts. */
@@ -247,15 +279,15 @@ export async function createGame(
   // A seat costs its owner something -- an `initial` buy-in is written for every seat
   // below, and the host may later enter anyone's result -- so who may be seated is an
   // authorization question, not just a "does this row exist" one. `/api/people` already
-  // narrows the picker to accounts the host has actually sat with; enforcing the same
+  // narrows the picker to accepted friends and accounts the host has sat with; enforcing the same
   // set here is what makes that a rule rather than a suggestion, since the client posts
   // these ids and can post any uuid it has seen. A newcomer still joins by room code.
   const allowed = new Set(
-    (await getPeopleWhoPlayedWith(input.hostPersonId)).map((person) => person.id),
+    (await getPeopleForRoster(input.hostPersonId)).map((person) => person.id),
   );
   const stranger = input.personIds.find((personId) => !allowed.has(personId));
   if (stranger) {
-    throw new Error(`Person ${stranger} has never played with the host`);
+    throw new Error(`Person ${stranger} is outside the host's roster`);
   }
   // The host always holds seat 0: they declared themselves before the table existed,
   // and the live screen reads seat order as the seating around the felt.
@@ -320,6 +352,7 @@ export async function createGame(
           name,
           location: input.location?.trim() || null,
           resultEntry: input.resultEntry ?? "host_only",
+          visibility: input.visibility ?? "friends",
           notes: input.notes?.trim() || null,
           chipSetId: input.chipSetId ?? null,
           buyIn: input.buyIn,

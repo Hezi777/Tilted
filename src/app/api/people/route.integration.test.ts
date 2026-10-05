@@ -64,6 +64,25 @@ describe.skipIf(!hasIntegrationDb)("GET /api/people", () => {
     expect(await ids()).not.toContain(stranger);
   });
 
+  it("includes an accepted friend without a shared game, but not a pending request", async () => {
+    const { db } = await import("@/db");
+    const { friendships } = await import("@/db/schema");
+    await db.insert(friendships).values({ requesterId: game.host.personId, addresseeId: stranger });
+    expect(await ids()).not.toContain(stranger);
+    const { acceptFriendRequest } = await import("@/db/friend-queries");
+    await acceptFriendRequest(stranger, game.host.personId);
+    expect(await ids()).toContain(stranger);
+  });
+
+  it("recognizes past players through shared-seat membership without exposing another household", async () => {
+    const { db } = await import("@/db");
+    const { seatMembers } = await import("@/db/schema");
+    await db.insert(seatMembers).values({ gameId: game.gameId, playerId: game.guest.playerId, personId: stranger });
+    expect(await ids()).toContain(stranger);
+    requireViewer.mockResolvedValue({ userId: `user_${stranger}`, person: { id: stranger, name: "שותף" } });
+    expect(await ids()).toEqual(expect.arrayContaining([game.host.personId, game.guest.personId, stranger]));
+  });
+
   it("returns just the requester when they have played with nobody", async () => {
     requireViewer.mockResolvedValue({
       userId: `user_${stranger}`,

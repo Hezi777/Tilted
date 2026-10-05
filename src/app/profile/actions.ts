@@ -172,7 +172,9 @@ export async function changePasswordAction(
   _previous: ProfileActionState,
   formData: FormData,
 ): Promise<ProfileActionState> {
-  const viewer = await getViewer();
+  const unavailable = "לא הצלחנו להגיע לשירות ההתחברות. נסו שוב בעוד רגע";
+  const viewer = await getViewer().catch(() => undefined);
+  if (viewer === undefined) return { error: unavailable, saved: false };
   if (!viewer) return { error: "צריך להתחבר כדי להמשיך", saved: false };
 
   const parsed = passwordInput.safeParse({
@@ -181,13 +183,25 @@ export async function changePasswordAction(
   });
   if (!parsed.success) return { error: firstError(parsed.error), saved: false };
 
-  const { error } = await auth.changePassword({
+  const result = await auth.changePassword({
     currentPassword: parsed.data.currentPassword,
     newPassword: parsed.data.newPassword,
     revokeOtherSessions: true,
-  });
+  }).catch(() => null);
+  if (!result) return { error: unavailable, saved: false };
+  const { error } = result;
   if (error) {
-    return { error: error.message ?? "החלפת הסיסמה נכשלה", saved: false };
+    const code = error.code?.toUpperCase();
+    return {
+      error: code === "INVALID_PASSWORD" || code === "INVALID_CURRENT_PASSWORD"
+        ? "הסיסמה הנוכחית לא נכונה"
+        : error.status === 429
+          ? "נשלחו יותר מדי בקשות. חכו מעט ונסו שוב"
+          : !error.status || error.status >= 500
+            ? unavailable
+            : "החלפת הסיסמה נכשלה. בדקו את הפרטים ונסו שוב",
+      saved: false,
+    };
   }
   return { error: null, saved: true };
 }

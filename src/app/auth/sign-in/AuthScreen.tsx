@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
@@ -13,12 +13,78 @@ import {
   signInAction,
   signInWithGoogleAction,
   signUpAction,
+  requestEmailVerificationAction,
+  verifyEmailAction,
   type AuthActionState,
 } from "@/lib/auth/actions";
+import { isCompleteOtp, normalizeOtp } from "@/lib/auth/otp";
+import { useResendCooldown } from "../useResendCooldown";
 
 type Mode = "sign-in" | "sign-up";
 
 const INITIAL: AuthActionState = { error: null };
+
+function VerifyEmailForm({ email, nextPath, onBack }: {
+  email: string; nextPath: string; onBack: () => void;
+}) {
+  const [sent, setSent] = useState(false);
+  const [otp, setOtp] = useState("");
+  // A code was sent a moment ago by the sign-in or sign-up that brought us here.
+  const [cooldown, startCooldown] = useResendCooldown();
+  useEffect(() => startCooldown(), [startCooldown]);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [state, verify, verifying] = useActionState(verifyEmailAction, INITIAL);
+  const [resendState, resend, resending] = useActionState(
+    async (previous: AuthActionState, formData: FormData) => {
+      const result = await requestEmailVerificationAction(previous, formData);
+      setSent(!result.error);
+      startCooldown();
+      return result;
+    }, INITIAL,
+  );
+  return (
+    <main className="flex flex-1 flex-col justify-center gap-7 px-5 pt-10 pb-[calc(2rem+env(safe-area-inset-bottom))]">
+      <header className="text-center">
+        <h1 className="t-title">מאמתים את האימייל</h1>
+        <p className="t-body ink-2 mt-2">כדי להמשיך צריך לאמת את <bdi dir="ltr">{email}</bdi>. אם אין לכם קוד, בקשו קוד חדש ובדקו גם בתיקיית הספאם.</p>
+      </header>
+      <form ref={formRef} action={verify} className="flex flex-col gap-4">
+        <input type="hidden" name="email" value={email} />
+        <input type="hidden" name="next" value={nextPath} />
+        <Label htmlFor="verify-otp">הקוד מהאימייל</Label>
+        <Input
+          id="verify-otp"
+          name="otp"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="\d{6}"
+          required
+          dir="ltr"
+          className="money text-start tracking-[0.3em]"
+          placeholder="123456"
+          value={otp}
+          onChange={(event) => {
+            const next = normalizeOtp(event.target.value);
+            setOtp(next);
+            // Nothing else to fill in, so a complete code is the whole form.
+            if (isCompleteOtp(next) && !verifying) setTimeout(() => formRef.current?.requestSubmit(), 0);
+          }}
+        />
+        {state.error && <p role="alert" className="t-body text-destructive">{state.error}</p>}
+        <Button type="submit" size="lg" disabled={verifying || resending}>{verifying ? "מאמתים..." : "אמתו והמשיכו"}</Button>
+      </form>
+      <form action={resend} className="flex flex-col gap-3">
+        <input type="hidden" name="email" value={email} />
+        <Button type="submit" variant="ghost" disabled={resending || verifying || cooldown > 0}>
+          {resending ? "שולחים..." : cooldown > 0 ? `שלחו קוד חדש (${cooldown})` : "שלחו קוד חדש"}
+        </Button>
+        {resendState.error && <p role="alert" className="t-body text-destructive">{resendState.error}</p>}
+        {sent && <p role="status" className="t-body ink-2">נשלחה בקשה לקוד חדש. בדקו את האימייל.</p>}
+      </form>
+      <Button type="button" variant="ghost" onClick={onBack}>חזרה להתחברות</Button>
+    </main>
+  );
+}
 
 function GoogleButton() {
   const { pending } = useFormStatus();
@@ -39,10 +105,12 @@ export function AuthScreen({
   nextPath = "/",
   unavailable = false,
   googleError,
+  notice,
 }: {
   nextPath?: string;
   unavailable?: boolean;
   googleError?: string;
+  notice?: string;
 }) {
   const reduceMotion = useReducedMotion();
   // Somebody arriving from a room link is almost always new -- an existing player
@@ -50,19 +118,38 @@ export function AuthScreen({
   // common arrival of all to the wrong half of the form.
   const invited = nextPath.startsWith("/join");
   const [mode, setMode] = useState<Mode>(invited && !googleError ? "sign-up" : "sign-in");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
   const [signInState, runSignIn, signingIn] = useActionState(
-    signInAction,
+    async (previous: AuthActionState, formData: FormData) => {
+      const result = await signInAction(previous, formData);
+      if (result.verificationEmail) setVerificationEmail(result.verificationEmail);
+      return result;
+    },
     INITIAL,
   );
   const [signUpState, runSignUp, signingUp] = useActionState(
-    signUpAction,
+    async (previous: AuthActionState, formData: FormData) => {
+      const result = await signUpAction(previous, formData);
+      if (result.verificationEmail) setVerificationEmail(result.verificationEmail);
+      return result;
+    },
     INITIAL,
   );
 
   const isSignUp = mode === "sign-up";
   const pending = isSignUp ? signingUp : signingIn;
   const error = isSignUp ? signUpState.error : signInState.error;
+
+  function switchMode(next: Mode) {
+    setMode(next);
+    setShowPassword(false);
+  }
+
+  if (verificationEmail) return <VerifyEmailForm email={verificationEmail} nextPath={nextPath} onBack={() => { setVerificationEmail(null); setMode("sign-in"); }} />;
 
   return (
     <main className="flex flex-1 flex-col justify-center gap-7 px-5 pb-[calc(2rem+env(safe-area-inset-bottom))] pt-10">
@@ -98,7 +185,7 @@ export function AuthScreen({
           </h1>
           <p className="t-body ink-2 max-w-[30ch]">
             {invited
-              ? "בחרו איך להתחבר ואתם בפנים. הכניסות, הריביים והחשבון מסתדרים לבד."
+              ? "בחרו איך להתחבר ואתם בפנים. הכניסות, הריביי והחשבון מסתדרים לבד."
               : isSignUp
                 ? "החשבון שומר את הערבים, הרצפים והחשבון שלכם."
                 : "ברוכים השבים לשולחן."}
@@ -116,6 +203,8 @@ export function AuthScreen({
           לא הצלחנו להגיע לשירות ההתחברות כרגע. נסו שוב בעוד רגע.
         </p>
       )}
+
+      {notice && <p role="status" className="surface-card t-body rounded-[20px] px-4 py-3">{notice}</p>}
 
       {googleError && (
         <p role="alert" className="surface-card t-body rounded-[20px] px-4 py-3">
@@ -154,8 +243,11 @@ export function AuthScreen({
               id="name"
               name="name"
               autoComplete="name"
+              enterKeyHint="next"
               required
               placeholder="השם שיופיע בשולחן"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
             />
           </div>
         )}
@@ -169,11 +261,20 @@ export function AuthScreen({
             name="email"
             type="email"
             inputMode="email"
-            autoComplete="email"
+            // `username` rather than `email`: that is the token a password manager
+            // pairs with the password field below to offer a saved login, and to
+            // offer saving the new one after sign-up.
+            autoComplete="username"
+            enterKeyHint="next"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
             dir="ltr"
             className="text-start"
             placeholder="you@example.com"
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
           />
         </div>
 
@@ -194,11 +295,17 @@ export function AuthScreen({
               name="password"
               type={showPassword ? "text" : "password"}
               autoComplete={isSignUp ? "new-password" : "current-password"}
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="go"
               required
               minLength={8}
               dir="ltr"
               className="pe-24 text-start"
               aria-describedby={isSignUp ? "password-hint" : undefined}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
             />
             {/* Typed one-handed in a dim room. Checking it beats a failed sign-in and
                 a generic "the email or password is wrong". Raised from size="sm" (40px)
@@ -229,9 +336,24 @@ export function AuthScreen({
         </div>
 
         {error && (
-          <p role="alert" className="t-body text-destructive">
-            {error}
-          </p>
+          <div role="alert" className="flex flex-col gap-1">
+            <p className="t-body text-destructive">{error}</p>
+            {isSignUp && signUpState.accountExists && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="self-start"
+                onClick={() => switchMode("sign-in")}
+              >
+                עברו להתחברות
+              </Button>
+            )}
+            {!isSignUp && signInState.badCredentials && (
+              <p className="t-caption ink-2">
+                נרשמתם עם Google? התחברו בכפתור שלמעלה. שכחתם סיסמה? אפשר לאפס אותה.
+              </p>
+            )}
+          </div>
         )}
 
         <Button type="submit" variant="secondary" size="lg" disabled={pending} className="w-full">
@@ -248,10 +370,15 @@ export function AuthScreen({
       <Button
         type="button"
         variant="ghost"
-        onClick={() => setMode(isSignUp ? "sign-in" : "sign-up")}
+        onClick={() => switchMode(isSignUp ? "sign-in" : "sign-up")}
       >
         {isSignUp ? "כבר יש לכם חשבון? התחברו" : "אין לכם חשבון? פתחו אחד"}
       </Button>
+      {isSignUp && (
+        <p className="t-caption ink-3 text-center">
+          אם הטלפון יציע לשמור את הסיסמה, אשרו. בפעם הבאה היא תתמלא עם זיהוי פנים או טביעת אצבע, בהתאם למכשיר.
+        </p>
+      )}
     </main>
   );
 }

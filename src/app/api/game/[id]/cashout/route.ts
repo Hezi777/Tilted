@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   getActorForGame,
   getCashoutState,
+  getCashoutVersion,
   saveCashout,
 } from "@/db/cashout-queries";
 import type { ApiErrorBody } from "@/lib/api";
@@ -55,12 +56,16 @@ export async function GET(
     return NextResponse.json<ApiErrorBody>({ error: "משחק לא תקין" }, { status: 400 });
   }
   const gameId = parsedId.data;
-  // Independent reads, and this route is polled once a second by every phone in the
-  // room -- the seat check still gates the response, it just no longer gates the read.
-  const [access, state] = await Promise.all([
+  // The seat check still gates the response, it just no longer gates the read. The
+  // fingerprint is read *before* the state: a write landing between the two leaves the
+  // client holding a version older than its data, so its next cheap poll disagrees and
+  // re-reads. The other order would pair old data with a newer version and hide the
+  // change until the slow safety refresh.
+  const [access, version] = await Promise.all([
     getActorForGame(gameId, viewer.person.id),
-    getCashoutState(gameId),
+    getCashoutVersion(gameId),
   ]);
+  const state = access ? await getCashoutState(gameId) : null;
   if (!access) {
     return NextResponse.json<ApiErrorBody>(
       { error: "אינך משתתף במשחק הזה" },
@@ -75,6 +80,7 @@ export async function GET(
   // asking.
   return NextResponse.json({
     ...state,
+    version,
     viewerIsHost: access.actor.isHost,
     viewerPlayerId: access.actor.id,
   });

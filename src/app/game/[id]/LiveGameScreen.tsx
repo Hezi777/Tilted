@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { BookMarkedIcon, CheckIcon, Clock3Icon, CopyIcon, HistoryIcon, Link2OffIcon, LogOutIcon, RefreshCwIcon, Settings2Icon, Share2Icon, SlidersHorizontalIcon, SpadeIcon, TrendingUpIcon, UsersIcon } from "@/components/icons";
+import { type AppIcon, BookMarkedIcon, ChevronLeftIcon, CircleCheckIcon, Clock3Icon, CopyIcon, HistoryIcon, InfoIcon, Link2OffIcon, LogOutIcon, MinusIcon, MoreHorizontalIcon, PlusIcon, RefreshCwIcon, Settings2Icon, Share2Icon, SpadeIcon, TrendingUpIcon, Undo2Icon, UsersIcon } from "@/components/icons";
 import { toast } from "sonner";
 import { motion, useReducedMotion } from "framer-motion";
 import { motionSafe, rise, stagger } from "@/lib/motion";
@@ -23,21 +23,18 @@ import { type ChipCounts } from "@/lib/chips";
 import { HandRecorder } from "@/components/HandRecorder";
 import { HandRankingsSheet } from "@/components/HandRankingsSheet";
 import { OddsCalculator } from "@/components/OddsCalculator";
-import { MusicButton } from "@/components/MusicButton";
 import { GameRulesDialog } from "@/components/GameRulesDialog";
 import { PlayerCard } from "@/components/PlayerCard";
-import { PokerTableArc } from "@/components/PokerTableArc";
+import { PokerTableOval } from "@/components/PokerTableOval";
 import { ShareInviteDialog } from "@/components/ShareInviteDialog";
-import { PokerTableArcSkeleton } from "@/components/PokerTableArcSkeleton";
-import { RebuyButton } from "@/components/RebuyButton";
 import { YourResultCard } from "@/components/YourResultCard";
 import { LiveFeed } from "@/components/LiveFeed";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Label } from "@/components/ui/label";
-import { MetaPill } from "@/components/ui/meta-pill";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 
 function elapsed(startedAt: string): string {
   const seconds = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
@@ -46,28 +43,59 @@ function elapsed(startedAt: string): string {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")} שעות` : `${minutes} דקות`;
 }
 
-export default function LiveGameScreen({ gameId }: { gameId: string }) {
+/** One row of the "עוד" sheet: 44px tall, icon first, label always visible. */
+function MoreItem({
+  icon: Icon,
+  onClick,
+  disabled,
+  children,
+}: {
+  icon: AppIcon;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      className="h-12 w-full shrink-0 justify-start"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <Icon aria-hidden="true" strokeWidth={1.75} />
+      {children}
+    </Button>
+  );
+}
+
+export default function LiveGameScreen({ gameId, openInvite = false }: { gameId: string; openInvite?: boolean }) {
   const router = useRouter();
-  const { game, error, addRebuy, undo, editRebuy, refresh } = useLiveGame(gameId);
+  const { game, error, accessDenied, addRebuy, undo, editRebuy, refresh } = useLiveGame(gameId);
   const [customPlayer, setCustomPlayer] = useState<{ id: string; name: string } | null>(null);
   const [customAmount, setCustomAmount] = useState<number | null>(null);
   const [deletePlayer, setDeletePlayer] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [earlyExitOpen, setEarlyExitOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [earlyAmount, setEarlyAmount] = useState<number | null>(null);
   const [savingEarlyExit, setSavingEarlyExit] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const [requestsOpen, setRequestsOpen] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [rankingsOpen, setRankingsOpen] = useState(false);
+  // Creating a game lands here with `?invite=1`: the next thing the host does is share
+  // the table, so the dialog is already open. Read once into state, then the param is
+  // dropped (below) so a refresh does not open it again.
+  const [inviteOpen, setInviteOpen] = useState(openInvite);
   const [oddsOpen, setOddsOpen] = useState(false);
   const [handRecorderOpen, setHandRecorderOpen] = useState(false);
   const [streaks, setStreaks] = useState<PlayerStreakMap>({});
-  // Who is knocking. Host only -- the route answers everyone else with an empty list.
-  const [joinRequests, setJoinRequests] = useState<
-    { personId: string; name: string; avatarKey: string | null }[]
-  >([]);
+  // Who is knocking. Host only -- the live payload carries an empty list for everyone
+  // else. A knock the host has just answered is hidden here until the next read agrees,
+  // so the row does not sit there for a poll interval after the tap.
+  const [answered, setAnswered] = useState<ReadonlySet<string>>(new Set());
   const [answering, setAnswering] = useState<string | null>(null);
   const reduceMotion = useReducedMotion();
   const viewer = useViewer();
@@ -91,12 +119,14 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
   // Whose early exit this is. Null means the viewer's own; a player means the host is
   // counting for someone who is leaving without the app open (spec 11.2).
   const [earlyExitFor, setEarlyExitFor] = useState<{ id: string; name: string } | null>(null);
-  const [exitChoiceOpen, setExitChoiceOpen] = useState(false);
   const [successorPickerOpen, setSuccessorPickerOpen] = useState(false);
   const [successor, setSuccessor] = useState<{ id: string; name: string } | null>(null);
   const [endingForAll, setEndingForAll] = useState(false);
   const [extendingTime, setExtendingTime] = useState(false);
-  const [confirmEndForAll, setConfirmEndForAll] = useState(false);
+  // The host's friends-can-join switch. Held locally the moment it is flipped so the
+  // thumb is never waiting on a round trip; dropped once the write has been read back,
+  // or at once when it fails.
+  const [visibilityDraft, setVisibilityDraft] = useState<"friends" | "private" | null>(null);
 
   // Every client's poll has to follow the game through its lifecycle (the bug this
   // fixes: a guest whose phone never learned the host had moved the table to
@@ -110,53 +140,49 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
   }, [game, gameId, router]);
 
   useEffect(() => {
+    if (openInvite) router.replace(`/game/${gameId}`);
+  }, [openInvite, gameId, router]);
+
+  useEffect(() => {
     apiFetch<{ badges: PlayerStreakMap }>(`/api/streaks?view=live&gameId=${gameId}`)
       .then((data) => setStreaks(data.badges))
       .catch(() => {});
   }, [gameId]);
 
-  // The door. Polled rather than pushed: someone knocking is not worth a socket, and
-  // five seconds is faster than the person can walk over and ask.
   // What removing this seat actually erases, read off the row the table already has.
   const deletePlayerTotal =
     game?.players.find((player) => player.id === deletePlayer?.id)?.totalIn ?? null;
-  const isHost = game?.isHost ?? false;
-  useEffect(() => {
-    if (!isHost) return;
-    let cancelled = false;
-    const read = () =>
-      apiFetch<{ requests: typeof joinRequests }>(
-        `/api/game/${gameId}/join-requests`,
-      )
-        .then((data) => !cancelled && setJoinRequests(data.requests))
-        .catch(() => {});
-    void read();
-    const timer = window.setInterval(read, 5000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-    };
-  }, [gameId, isHost]);
+  // The door rides the live poll (the fingerprint moves when someone knocks), so it
+  // backs off with the table instead of running its own timer.
+  const joinRequests = useMemo(
+    () => (game?.joinRequests ?? []).filter((request) => !answered.has(request.personId)),
+    [game?.joinRequests, answered],
+  );
 
   async function answerDoor(personId: string, name: string, allow: boolean) {
     setAnswering(personId);
+    setAnswered((current) => new Set(current).add(personId));
     try {
       await apiFetch(`/api/game/${gameId}/join-requests/${personId}`, {
         method: allow ? "POST" : "DELETE",
       });
-      setJoinRequests((current) =>
-        current.filter((request) => request.personId !== personId),
-      );
       toast.success(allow ? `${name} הצטרפו לשולחן` : `${name} לא אושרו`);
-      if (allow) await refresh();
+      await refresh();
     } catch (reason) {
       toast.error(reason instanceof ApiError ? reason.message : "הפעולה נכשלה");
     } finally {
       setAnswering(null);
+      // Either the read above now agrees, or the answer failed and the knock is still
+      // at the door -- in both cases the local hiding has done its job.
+      setAnswered((current) => {
+        const next = new Set(current);
+        next.delete(personId);
+        return next;
+      });
     }
   }
 
-  // The arc lays players out by their stable `seatOrder`, not a chosen chair.
+  // The table lays players out by their stable `seatOrder`, not a chosen chair.
   const seated = useMemo(() => {
     if (!game) return [];
     return [...game.players].sort((a, b) => a.seatOrder - b.seatOrder);
@@ -247,16 +273,6 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
     } finally { setBusy(false); }
   }
 
-  async function releasePlayer(playerId: string) {
-    try {
-      await apiFetch(`/api/players/${playerId}/release`, { method: "POST", body: JSON.stringify({ gameId }) });
-      toast.success("המכשיר שוחרר");
-      await refresh();
-    } catch (reason) {
-      toast.error(reason instanceof ApiError ? reason.message : "שחרור המכשיר נכשל");
-    }
-  }
-
   function openAttach(target: { id: string; name: string }) {
     setAttachFor(target);
     if (groupPeople === null) {
@@ -297,14 +313,6 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
     }
   }
 
-  async function copyCode() {
-    if (!game) return;
-    try { await navigator.clipboard.writeText(game.code); } catch { /* clipboard is optional */ }
-    setCopied(true);
-    toast.success("קוד החדר הועתק");
-    window.setTimeout(() => setCopied(false), 1_500);
-  }
-
   /**
    * The watch link, for somebody who is not going to play -- a partner, or the person
    * who stepped outside. Separate from the invite on purpose: an invite asks the host
@@ -338,6 +346,22 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
       toast.error(reason instanceof ApiError ? reason.message : "הוספת הזמן נכשלה");
     } finally {
       setExtendingTime(false);
+    }
+  }
+
+  async function changeVisibility(next: "friends" | "private") {
+    setVisibilityDraft(next);
+    try {
+      await apiFetch(`/api/game/${gameId}/visibility`, {
+        method: "PATCH",
+        body: JSON.stringify({ visibility: next }),
+      });
+      // Read back in full, so the payload carries the new value before the draft goes.
+      await refresh(false, true);
+      setVisibilityDraft(null);
+    } catch (reason) {
+      setVisibilityDraft(null);
+      toast.error(reason instanceof ApiError ? reason.message : "העדכון נכשל");
     }
   }
 
@@ -383,14 +407,13 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
   }
 
   async function endForAll() {
+    if (endingForAll) return;
     setEndingForAll(true);
     try {
       await apiFetch(`/api/game/${gameId}/status`, {
         method: "POST",
         body: JSON.stringify({ status: "settling" }),
       });
-      setExitChoiceOpen(false);
-      setConfirmEndForAll(false);
       router.push(`/game/${gameId}/cashout`);
     } catch (reason) {
       toast.error(reason instanceof ApiError ? reason.message : "סיום הערב נכשל");
@@ -409,12 +432,15 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
   // the error screen is now reserved for an error that actually exists.
   if (!game && !error) {
     return (
-      <main className="flex flex-1 flex-col">
-        <AppHeader title="פותחים את השולחן…" backHref="/" backLabel="לדף הבית" />
-        <div className="flex flex-1 flex-col gap-4 p-5">
-          <PokerTableArcSkeleton />
-          <Skeleton className="h-16 w-full rounded-2xl" />
-          <Skeleton className="h-28 w-full rounded-2xl" />
+      <main className="flex h-dvh min-[480px]:h-[min(100dvh,920px)] flex-col overflow-hidden">
+        <AppHeader title="פותחים את השולחן…" backHref="/" backLabel="לדף הבית" className="pb-2" />
+        <div className="flex min-h-0 flex-1 flex-col items-center gap-4 px-5 pb-5">
+          {/* The oval's own proportions (2:3), sized by whichever of height and width
+              runs out first, so the real table settles into the same footprint. */}
+          <div className="flex min-h-0 w-full flex-1 items-center justify-center [container-type:size]">
+            <Skeleton className="aspect-[2/3] rounded-[50%] [width:min(100cqw,66.666cqh)]" />
+          </div>
+          <Skeleton className="h-24 w-full shrink-0 rounded-2xl" />
         </div>
       </main>
     );
@@ -422,9 +448,16 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
   if (!game) {
     return (
       <main className="flex flex-1 flex-col">
-        <AppHeader title="השולחן לא נטען" backHref="/" backLabel="לדף הבית" />
+        <AppHeader title={accessDenied ? "אין לכם מקום בשולחן הזה" : "השולחן לא נטען"} backHref="/" backLabel="לדף הבית" />
         <div className="flex flex-1 flex-col items-start gap-3 p-5">
-          <p className="text-destructive text-sm">{error ?? "המשחק לא נמצא"}</p>
+          <p className="text-destructive text-sm">
+            {accessDenied ? "אפשר לבקש להצטרף שוב עם קוד השולחן. המארח יוכל לאשר אתכם מחדש." : error ?? "המשחק לא נמצא"}
+          </p>
+          {accessDenied && (
+            <Button asChild size="lg">
+              <Link href="/join">בקשת הצטרפות מחדש</Link>
+            </Button>
+          )}
           <Button type="button" variant="outline" className="h-12 rounded-xl" onClick={() => void refresh()}>
             <RefreshCwIcon aria-hidden="true" /> נסה שוב
           </Button>
@@ -443,136 +476,79 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
       variants={motionSafe(stagger, reduceMotion)}
       initial="hidden"
       animate="show"
-      className="flex min-h-[100dvh] flex-1 flex-col gap-2 overflow-y-auto pb-[calc(9.5rem+env(safe-area-inset-bottom))]"
+      /* One screen, no page scroll: the whole table, your own seat and the dock have to
+         be on screen together on a 360x640 phone. The table takes whatever height the
+         header, notes and dock leave it, and `overflow-y-auto` is only the net under a
+         screen so short that even the table's minimum height does not fit. */
+      className="flex h-dvh min-[480px]:h-[min(100dvh,920px)] min-h-0 flex-col overflow-y-auto overflow-x-hidden"
     >
-      <AppHeader
-        title={game.name ?? "משחק"}
-        subtitle={
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-            {game.location ? <span className="text-foreground/80">{game.location}</span> : null}
-            <span>התחיל לפני {elapsed(game.startedAt)}</span>
-          </span>
-        }
-        backHref="/"
-        backLabel="לדף הבית"
-        action={
-          /* One visible exit control, not a buried one: a guest's own early exit
-             and the host's two ways to leave (end it for everyone, or hand the
-             table to someone else and step out alone) all start here. */
-          <div className="flex items-center gap-2">
-            {you && !you.isSettled && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => (game.isHost ? setExitChoiceOpen(true) : setEarlyExitOpen(true))}
-              >
-                <LogOutIcon aria-hidden="true" strokeWidth={1.75} />
-                יציאה
-              </Button>
-            )}
-            <MusicButton gameId={gameId} isHost={game.isHost} />
-          </div>
-        }
-      />
-
-      <motion.div variants={motionSafe(rise, reduceMotion)} className="surface-card mx-5 flex h-12 shrink-0 items-center justify-between gap-2 rounded-full px-3">
-        <MetaPill icon={Clock3Icon}>
-          <span className="text-[var(--text-2)]">שעת יציאה</span>
-          <time className="tabular font-bold text-foreground" dateTime={game.plannedEndAt}>
-            {new Date(game.plannedEndAt).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}
-          </time>
-        </MetaPill>
-        <Button type="button" variant="ghost" size="sm" onClick={copyCode} className="gap-1.5" aria-label="העתקת קוד החדר">
-          {copied ? <CheckIcon /> : <CopyIcon />} <span dir="ltr" className="money font-bold">{game.code}</span>
+      <header className="flex shrink-0 items-center gap-1 px-2 pt-[calc(0.25rem+env(safe-area-inset-top))] pb-1">
+        <Button asChild variant="ghost" size="icon-sm" aria-label="לדף הבית">
+          <Link href="/"><ChevronLeftIcon aria-hidden="true" className="rtl:rotate-180" /></Link>
         </Button>
-      </motion.div>
+        <div className="min-w-0 flex-1">
+          <h1 className="t-title truncate">{game.name ?? "משחק"}</h1>
+          <p className="t-caption ink-3 truncate">
+            התחיל לפני {elapsed(game.startedAt)}
+            {" · "}
+            <span className="text-foreground/80">
+              עד{" "}
+              <time className="tabular" dateTime={game.plannedEndAt}>
+                {new Date(game.plannedEndAt).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}
+              </time>
+            </span>
+            {game.location ? <span className="text-foreground/80"> · {game.location}</span> : null}
+          </p>
+        </div>
+        {/* Everything the night does not repeat lives behind this: it used to be a
+            labelled button in the bottom dock, which the strip below now owns. */}
+        <Button type="button" variant="ghost" size="icon-sm" aria-label="עוד אפשרויות" aria-haspopup="dialog" onClick={() => setMoreOpen(true)}>
+          <MoreHorizontalIcon aria-hidden="true" />
+        </Button>
+      </header>
 
-      {game.notes && (
-        /* Written at setup or in the rules dialog, saved, and until now never rendered
-           anywhere -- the house rules vanished the moment they were typed. They belong
-           above the table, where somebody about to play can read them. */
-        <motion.aside
-          variants={motionSafe(rise, reduceMotion)}
-          aria-label="מה כדאי לדעת"
-          className="surface-card mx-5 rounded-2xl px-4 py-3"
-        >
-          <p className="t-caption ink-3 mb-1">מה כדאי לדעת</p>
-          <p className="t-body whitespace-pre-line text-[var(--text-1)]">{game.notes}</p>
-        </motion.aside>
-      )}
-
+      {/* Rare and read-or-answer-once, so it is one slim row that opens a dialog, not a
+          card that takes the table's height. The table below is sized to the space left,
+          and a tall card here is what pushed your own seat off a small phone. */}
       {joinRequests.length > 0 && (
         /* Directly under the header, above the table: someone is standing at the door
            and the host is the only person who can open it. Not a toast -- a toast is
            gone by the time you look up from dealing. */
-        <motion.div
-          variants={motionSafe(rise, reduceMotion)}
-          className="surface-card mx-5 flex flex-col gap-3 rounded-2xl p-4"
-        >
-          <p className="t-label text-[var(--text-1)]">
-            {joinRequests.length === 1
-              ? "מישהו מבקש להצטרף"
-              : `${joinRequests.length} מבקשים להצטרף`}
-          </p>
-          {joinRequests.map((request) => (
-            <div key={request.personId} className="flex items-center gap-3">
-              <ChipAvatar
-                avatarKey={request.avatarKey}
-                personId={request.personId}
-                name={request.name}
-                className="size-10"
-              />
-              <span className="min-w-0 flex-1 truncate font-bold">{request.name}</span>
-              <Button
-                type="button"
-                size="sm"
-                disabled={answering === request.personId}
-                onClick={() => void answerDoor(request.personId, request.name, true)}
-              >
-                אישור
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                disabled={answering === request.personId}
-                onClick={() => void answerDoor(request.personId, request.name, false)}
-              >
-                דחייה
-              </Button>
-            </div>
-          ))}
+        <motion.div variants={motionSafe(rise, reduceMotion)} className="mx-3 shrink-0 pb-1">
+          <Button type="button" variant="secondary" size="sm" className="h-11 w-full justify-between px-4 text-violet-300" onClick={() => setRequestsOpen(true)}>
+            <span className="inline-flex items-center gap-2">
+              <UsersIcon aria-hidden="true" strokeWidth={1.75} />
+              {joinRequests.length === 1 ? "מישהו מבקש להצטרף" : `${joinRequests.length} מבקשים להצטרף`}
+            </span>
+            <span className="t-caption ink-2">לאישור</span>
+          </Button>
         </motion.div>
       )}
 
       {error && (
-        <div className="surface-card mx-5 flex items-center justify-between gap-3 rounded-2xl px-4 py-3 t-body text-destructive">
+        <div className="surface-card mx-3 flex shrink-0 items-center justify-between gap-3 rounded-2xl px-4 py-2 t-body text-destructive">
           <span>{error}</span>
           <Button type="button" variant="ghost" size="sm" className="text-destructive" onClick={() => void refresh()}>נסה שוב</Button>
         </div>
       )}
-      {/* The table, then your own action directly under it: poker clients keep the
-          primary action in one fixed place so it is never hunted for. */}
-      {/* No horizontal padding: the table is full-bleed. Its ellipse is wider than
-          the viewport on purpose and runs off both edges, which is the whole reason
-          it reads as a table you are sitting at rather than a card on a page. */}
-      <motion.section variants={motionSafe(rise, reduceMotion)} aria-label="שולחן" className="flex min-h-0 flex-1 items-center">
-        <PokerTableArc
+      {/* The table fills whatever is left, and lays itself out for exactly that space:
+          you are always the bottom-centre seat, so your own seat is on screen on every
+          phone. Your actions sit directly under it, in the dock. */}
+      <motion.section variants={motionSafe(rise, reduceMotion)} aria-label="שולחן" className="relative min-h-[22rem] flex-1">
+        <PokerTableOval
           players={seated}
           pot={game.pot}
           streaks={streaks}
           selectedPlayerId={focusedPlayerId}
-          // Your own actions already live in the dock, so tapping your own face opens
-          // nothing new -- it used to, and that was the same rebuy reachable twice.
-          // Only the host may act on someone else's row.
+          // Host only: a seat's sheet is where the host acts on a row that is not theirs
+          // -- and attaches a shared partner, their own seat included. A guest's actions
+          // all live in the dock and "עוד", so their seats are not buttons.
           // Passed only for the host. Gating inside the callback still left the prop
           // truthy, so every guest got a press animation and an `aria-pressed` seat
           // for a tap that could never do anything.
           onSeatSelect={
             game.isHost
               ? (player) => {
-                  if (player.isYou) return;
                   setFocusedPlayerId((current) =>
                     current === player.id ? null : player.id,
                   );
@@ -583,7 +559,7 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
       </motion.section>
 
       {game.players.length === 1 && (
-        <p className="surface-card t-body text-muted-foreground mx-5 rounded-[20px] px-4 py-3 text-center">
+        <p className="t-caption text-muted-foreground mx-3 shrink-0 pb-1 text-center">
           אתם לבד כרגע. שתפו את קוד החדר <span className="money font-bold text-violet-300">{game.code}</span> כדי שחברים יצטרפו.
         </p>
       )}
@@ -591,8 +567,8 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
       {/* Someone opening the link without a seat had no call to action at all --
           a dead screen. Section 5.3 says that person joins with the code. */}
       {!you && (
-        <div className="px-5">
-          <Button asChild className="chip-raise h-auto w-full justify-between rounded-3xl px-6 py-5 text-start">
+        <div className="shrink-0 px-3 pb-2">
+          <Button asChild className="chip-raise h-auto w-full justify-between rounded-3xl px-6 py-4 text-start">
             <Link href="/join">
               <span className="flex flex-col gap-0.5">
                 <span className="t-title">בחרו את המקום שלכם</span>
@@ -603,85 +579,114 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
         </div>
       )}
 
-      {/* The only fixed thing on the screen, and so the only thing that never has to
-          be hunted for: the action an evening repeats fifteen times owns the top line,
-          the two that modify it share the second, and everything cold -- history, the
-          invite, leaving early, the host's own tools -- is one tap behind ⋯.
+      {/* Your own money tonight, with the one action an evening repeats. Everything cold
+          -- another amount, a correction, leaving, history, the host's tools -- is behind
+          the "⋯" in the header.
 
-          It used to hold the invite, the history, the hand recorder and סגירת הערב:
-          four things you touch once a night, parked in the easiest place on a phone to
-          reach, while the rebuy sat above in normal flow and moved as the table
-          resized. */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-[450px] flex-col gap-2 bg-ink-950/85 p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl" aria-label="פעולות השולחן">
-        {/* A seat that has stepped out gets its night back in the place the rebuy
-            button used to be, rather than a row of controls quietly disappearing. */}
+          In flow at the bottom of the screen rather than fixed over it: a fixed bar
+          would cover the near edge of the table, which is where your own seat is. A
+          spectator with no seat gets no strip, and a seat that has stepped out gets its
+          night back in the strip's place. */}
+      <nav className="mx-auto flex w-full shrink-0 flex-col gap-2 bg-ink-950/85 px-3 pt-1 pb-[calc(0.5rem+env(safe-area-inset-bottom))]" aria-label="פעולות השולחן">
         {game.yourResult && <YourResultCard result={game.yourResult} />}
         {you && !you.isSettled && (
-          <RebuyButton
-            amount={game.rebuyAmount}
-            // `addRebuy` carries the haptic: committing money is one of the two
-            // moments in the app worth a buzz, and it belongs to the operation
-            // rather than to whichever control started it.
-            onClick={() => addRebuy(you.id, game.rebuyAmount)}
-            className="h-14 w-full"
-          />
-        )}
-        <div className="flex items-center gap-2">
-          {you && !you.isSettled && (
-            <>
-              <Button type="button" variant="secondary" className="flex-1 px-2" onClick={() => setCustomPlayer(you)}>
-                סכום אחר
-              </Button>
-              {yourRebuys.length > 0 && (
-                <Button type="button" variant="secondary" className="flex-1 px-2" onClick={() => setRebuysOpen(true)}>
-                  תיקון ריביי
-                </Button>
-              )}
-            </>
-          )}
-          {/* One tap, not two behind the drawer: this is what settles a table
-              argument mid-hand, so it sits in the bar instead of inside
-              "פעולות נוספות" with everything cold. */}
-          <HandRankingsSheet>
-            <Button type="button" variant="secondary" size="icon" className="shrink-0" aria-label="סדר ידיים בפוקר">
-              <SpadeIcon aria-hidden="true" strokeWidth={1.75} />
-            </Button>
-          </HandRankingsSheet>
-          <Button
-            type="button"
-            variant="secondary"
-            className={you && !you.isSettled ? "shrink-0" : "flex-1"}
-            aria-label="פעולות נוספות"
-            onClick={() => setMoreOpen(true)}
-          >
-            <SlidersHorizontalIcon aria-hidden="true" strokeWidth={1.75} />
-            {(!you || you.isSettled) && "פעולות נוספות"}
-          </Button>
-        </div>
-      </nav>
-
-      <Dialog open={focusedPlayer !== null} onOpenChange={(open) => !open && setFocusedPlayerId(null)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader><DialogTitle>הפעולות של {focusedPlayer?.name}</DialogTitle></DialogHeader>
-          {focusedPlayer && <PlayerCard player={focusedPlayer} defaultAmount={game.rebuyAmount} canManage={game.isHost} onRebuy={addRebuy} onCustomRebuy={(item) => setCustomPlayer(item)} onUndo={(item) => { setFocusedPlayerId(null); setRebuysFor({ id: item.id, name: item.name }); setRebuysOpen(true); }} onDelete={(item) => setDeletePlayer({ id: item.id, name: item.name })} onRelease={(item) => void releasePlayer(item.id)} onEarlyExit={(item) => { setFocusedPlayerId(null); setEarlyExitFor({ id: item.id, name: item.name }); setEarlyChipCounts({}); setEarlyAmount(null); setEarlyExitOpen(true); }} />}
-          {/* The host may attach a shared occupant to any seat, not only their own
-              (item 9's authorization rule). `PlayerCard` is `tilted-tools`'s file, so
-              this sits beside it rather than inside it. */}
-          {focusedPlayer && (
+          <div className="surface-raised flex items-center gap-3 rounded-[20px] p-2 ps-3">
+            <ChipAvatar avatarKey={you.avatarKey} personId={you.personId} name={you.name} className="size-9" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold">אני</p>
+              <p className="t-caption ink-3 truncate">
+                נכנסתי <Money value={you.totalIn} className="font-semibold text-foreground" /> · ריביי {yourRebuys.length}
+              </p>
+            </div>
+            {/* Same rule as the correction drawer: any rebuy of yours can come back off
+                while the table is open, newest first; the first buy-in is never one. */}
             <Button
               type="button"
               variant="secondary"
-              className="w-full justify-start"
-              onClick={() => {
-                const target = focusedPlayer;
-                setFocusedPlayerId(null);
-                openAttach({ id: target.id, name: target.name });
-              }}
+              size="icon-sm"
+              className="size-11 bg-ink-600"
+              aria-label="ביטול הריביי האחרון שלי"
+              disabled={yourRebuys.length === 0}
+              onClick={() => void undo(yourRebuys[0].opId)}
             >
-              <UsersIcon aria-hidden="true" strokeWidth={1.75} />
-              צירוף שותף למקום
+              <MinusIcon aria-hidden="true" />
             </Button>
-          )}
+            <Button
+              type="button"
+              size="icon"
+              className="chip-raise"
+              aria-label={`הוספת ריביי של ${formatILS(agorot(game.rebuyAmount))}`}
+              // `addRebuy` carries the haptic: committing money is one of the two
+              // moments in the app worth a buzz, and it belongs to the operation
+              // rather than to whichever control started it.
+              onClick={() => addRebuy(you.id, game.rebuyAmount)}
+            >
+              <PlusIcon aria-hidden="true" strokeWidth={2.25} className="size-6" />
+            </Button>
+          </div>
+        )}
+        {game.isHost && (
+          <Button type="button" variant="secondary" className="h-11 w-full" disabled={endingForAll} onClick={() => void endForAll()}>
+            סיום הערב
+          </Button>
+        )}
+      </nav>
+
+      <Dialog open={requestsOpen && joinRequests.length > 0} onOpenChange={setRequestsOpen}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader>
+            <DialogTitle>
+              {joinRequests.length === 1 ? "מישהו מבקש להצטרף" : `${joinRequests.length} מבקשים להצטרף`}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col gap-3">
+            {joinRequests.map((request) => (
+              <div key={request.personId} className="flex items-center gap-3">
+                <ChipAvatar
+                  avatarKey={request.avatarKey}
+                  personId={request.personId}
+                  name={request.name}
+                  className="size-10"
+                />
+                <span className="min-w-0 flex-1 truncate font-bold">{request.name}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={answering === request.personId}
+                  onClick={() => void answerDoor(request.personId, request.name, true)}
+                >
+                  אישור
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={answering === request.personId}
+                  onClick={() => void answerDoor(request.personId, request.name, false)}
+                >
+                  דחייה
+                </Button>
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setRequestsOpen(false)}>סגירה</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={notesOpen} onOpenChange={setNotesOpen}>
+        <DialogContent showCloseButton={false} className="max-h-[80dvh] overflow-y-auto">
+          <DialogHeader><DialogTitle>מה כדאי לדעת</DialogTitle></DialogHeader>
+          <p className="t-body whitespace-pre-line text-[var(--text-1)]">{game.notes}</p>
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setNotesOpen(false)}>סגירה</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={focusedPlayer !== null} onOpenChange={(open) => !open && setFocusedPlayerId(null)}>
+        <DialogContent showCloseButton={false}>
+          <DialogHeader><DialogTitle>הפעולות של {focusedPlayer?.name}</DialogTitle></DialogHeader>
+          {focusedPlayer && <PlayerCard player={focusedPlayer} defaultAmount={game.rebuyAmount} canManage={game.isHost} onRebuy={addRebuy} onCustomRebuy={(item) => setCustomPlayer(item)} onUndo={(item) => { setFocusedPlayerId(null); setRebuysFor({ id: item.id, name: item.name }); setRebuysOpen(true); }} onDelete={(item) => setDeletePlayer({ id: item.id, name: item.name })} onAttach={(item) => { setFocusedPlayerId(null); openAttach({ id: item.id, name: item.name }); }} onEarlyExit={(item) => { setFocusedPlayerId(null); setEarlyExitFor({ id: item.id, name: item.name }); setEarlyChipCounts({}); setEarlyAmount(null); setEarlyExitOpen(true); }} />}
           {/* Every other close-button-less dialog on this screen pairs that with an
               explicit way out. This one did not, and an installed PWA has no back
               gesture, so the undiscoverable backdrop tap was the only exit. */}
@@ -715,13 +720,13 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
         <DrawerContent>
           <DrawerHeader>
             <DrawerTitle>
-              {rebuysFor ? `הריביים של ${rebuysFor.name}` : "הריביים שלי הערב"}
+              {rebuysFor ? `הריביי של ${rebuysFor.name}` : "הריביי שלי הערב"}
             </DrawerTitle>
           </DrawerHeader>
           <div className="flex flex-col gap-2 px-4">
             {shownRebuys.length === 0 && (
               <p className="t-body text-[var(--text-2)] px-1">
-                אין ריביים לתקן — רק הכניסה הראשונה.
+                אין ריביי לתקן — רק הכניסה הראשונה.
               </p>
             )}
             {shownRebuys.map((item) => (
@@ -804,130 +809,170 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
         </DialogContent>
       </Dialog>
 
-      {/* Everything the evening does not repeat. Ordered by who needs it soonest: a
-          guest leaving, then the table's own record, then the host's tools. */}
+      {/* Everything the evening does not repeat, ordered by who needs it soonest: me
+          leaving or correcting, then the table, then the host's tools. Rows are 44px and
+          the list scrolls inside the sheet, so a short phone never clips the last one. */}
       <Drawer open={moreOpen} onOpenChange={setMoreOpen}>
         <DrawerContent>
           <DrawerHeader>
-            <DrawerTitle>פעולות נוספות</DrawerTitle>
+            <DrawerTitle>עוד</DrawerTitle>
           </DrawerHeader>
-          <div className="flex flex-col gap-2 px-4">
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full justify-start"
+          <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto px-4 pb-2">
+            {you && !you.isSettled && (!game.isHost || eligibleSuccessors.length > 0) && (
+              /* "סיימתי" is me alone. A host who steps out has to hand the table to
+                 someone first, so theirs opens the successor picker; with nobody to
+                 hand it to, the only way out is ending the night. */
+              <MoreItem
+                icon={LogOutIcon}
+                onClick={() => {
+                  setMoreOpen(false);
+                  if (game.isHost) setSuccessorPickerOpen(true);
+                  else setEarlyExitOpen(true);
+                }}
+              >
+                סיימתי
+              </MoreItem>
+            )}
+            {game.isHost && (
+              <MoreItem
+                icon={CircleCheckIcon}
+                disabled={endingForAll}
+                onClick={() => {
+                  setMoreOpen(false);
+                  void endForAll();
+                }}
+              >
+                סיום הערב
+              </MoreItem>
+            )}
+            {you && !you.isSettled && (
+              <MoreItem
+                icon={PlusIcon}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setCustomPlayer(you);
+                }}
+              >
+                ריביי בסכום אחר
+              </MoreItem>
+            )}
+            {you && !you.isSettled && yourRebuys.length > 0 && (
+              <MoreItem
+                icon={Undo2Icon}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setRebuysOpen(true);
+                }}
+              >
+                תיקון ריביי
+              </MoreItem>
+            )}
+            <MoreItem
+              icon={HistoryIcon}
               onClick={() => {
                 setMoreOpen(false);
                 setHistoryOpen(true);
               }}
             >
-              <HistoryIcon aria-hidden="true" strokeWidth={1.75} />
               היסטוריית השולחן
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full justify-start"
+            </MoreItem>
+            {game.notes && (
+              <MoreItem
+                icon={InfoIcon}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setNotesOpen(true);
+                }}
+              >
+                חוקי הבית
+              </MoreItem>
+            )}
+            <MoreItem
+              icon={Share2Icon}
               onClick={() => {
                 setMoreOpen(false);
                 setInviteOpen(true);
               }}
             >
-              <Share2Icon aria-hidden="true" strokeWidth={1.75} />
               הזמנה לשולחן
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full justify-start"
+            </MoreItem>
+            <MoreItem
+              icon={CopyIcon}
               onClick={() => {
                 setMoreOpen(false);
                 void shareWatchLink();
               }}
             >
-              <CopyIcon aria-hidden="true" strokeWidth={1.75} />
               קישור צפייה בלבד
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full justify-start"
+            </MoreItem>
+            <MoreItem
+              icon={SpadeIcon}
+              onClick={() => {
+                setMoreOpen(false);
+                setRankingsOpen(true);
+              }}
+            >
+              סדר ידיים בפוקר
+            </MoreItem>
+            <MoreItem
+              icon={TrendingUpIcon}
               onClick={() => {
                 setMoreOpen(false);
                 setOddsOpen(true);
               }}
             >
-              <TrendingUpIcon aria-hidden="true" strokeWidth={1.75} />
               מחשבון סיכויים
-            </Button>
-            {you && !isAttachedMember && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full justify-start"
-                onClick={() => {
-                  setMoreOpen(false);
-                  openAttach({ id: you.id, name: you.name });
-                }}
-              >
-                <UsersIcon aria-hidden="true" strokeWidth={1.75} />
-                צירוף שותף למקום שלי
-              </Button>
-            )}
+            </MoreItem>
             {isAttachedMember && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="w-full justify-start"
+              <MoreItem
+                icon={Link2OffIcon}
                 disabled={detaching}
                 onClick={() => {
                   setMoreOpen(false);
                   void detachSelf();
                 }}
               >
-                <Link2OffIcon aria-hidden="true" strokeWidth={1.75} />
                 עזיבת השיוך למקום
-              </Button>
+              </MoreItem>
             )}
             {game.isHost && (
               <>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="w-full justify-start"
+                <p className="section-label px-1 pt-2">למארח</p>
+                <MoreItem
+                  icon={BookMarkedIcon}
                   onClick={() => {
                     setMoreOpen(false);
                     setHandRecorderOpen(true);
                   }}
                 >
-                  <BookMarkedIcon aria-hidden="true" strokeWidth={1.75} />
                   יד לזכור
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="w-full justify-start"
+                </MoreItem>
+                <MoreItem
+                  icon={Clock3Icon}
                   disabled={extendingTime}
                   onClick={() => {
                     setMoreOpen(false);
                     void extendTime();
                   }}
                 >
-                  <Clock3Icon aria-hidden="true" strokeWidth={1.75} />
                   עוד 30 דקות
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="w-full justify-start"
+                </MoreItem>
+                <MoreItem
+                  icon={Settings2Icon}
                   onClick={() => {
                     setMoreOpen(false);
                     setRulesOpen(true);
                   }}
                 >
-                  <Settings2Icon aria-hidden="true" strokeWidth={1.75} />
                   עריכת פרטי הערב
-                </Button>
+                </MoreItem>
+                <label className="flex h-12 w-full shrink-0 items-center justify-between gap-3 rounded-full bg-ink-700 px-4 text-sm font-medium">
+                  חברים יכולים לראות ולהצטרף
+                  <Switch
+                    checked={(visibilityDraft ?? game.visibility) === "friends"}
+                    onCheckedChange={(checked) => void changeVisibility(checked ? "friends" : "private")}
+                  />
+                </label>
               </>
             )}
           </div>
@@ -945,6 +990,7 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
           the closing drawer's content unmounts with it once the exit animation
           finishes. */}
       <OddsCalculator open={oddsOpen} onOpenChange={setOddsOpen} />
+      <HandRankingsSheet open={rankingsOpen} onOpenChange={setRankingsOpen} />
 
       <Dialog
         open={earlyExitOpen}
@@ -963,8 +1009,8 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
               {earlyExitFor
                 ? `${earlyExitFor.name} יוצאים מהשולחן?`
                 : successor
-                  ? `יוצאים ומעבירים ל${successor.name}?`
-                  : "יוצאים לפני כולם?"}
+                  ? `סיימתם? ${successor.name} ינהלו את השולחן`
+                  : "סיימתם את הערב?"}
             </DialogTitle>
             <DialogDescription>
               {earlyExitFor
@@ -1006,70 +1052,9 @@ export default function LiveGameScreen({ gameId }: { gameId: string }) {
                 ? "שומרים..."
                 : earlyExitFor
                   ? "שמרו וסיימו להם את הערב"
-                  : "שמרו וסיימו את הערב"}
+                  : "סיימתי"}
             </Button>
             <Button type="button" variant="secondary" onClick={() => { setEarlyExitOpen(false); setSuccessor(null); setEarlyChipCounts({}); setEarlyExitFor(null); }}>נשארים בשולחן</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={confirmEndForAll} onOpenChange={setConfirmEndForAll}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>לסיים את הערב לכולם?</DialogTitle>
-            <DialogDescription>
-              מכאן עוברים לספירת הז׳יטונים ואי אפשר להוסיף עוד ריביי לאף אחד. אם
-              המשחק בעצם ממשיך, אפשר לחזור מהמסך הבא כל עוד אף אחד לא נספר.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" disabled={endingForAll} onClick={() => void endForAll()}>
-              {endingForAll ? "מסיימים..." : "כן, לספירה"}
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => setConfirmEndForAll(false)}>
-              עוד משחקים
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={exitChoiceOpen} onOpenChange={setExitChoiceOpen}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>איך יוצאים?</DialogTitle>
-            <DialogDescription>כמארחים אפשר לסיים את הערב לכולם, או לצאת בעצמכם ולהעביר את הניהול.</DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-2">
-            {/* Sits a thumb's width from "יציאה רק שלי" and ends the playable phase for
-                everybody: once the game is settling nobody can add a rebuy. Worth one
-                confirmation, which is also where the way back is explained. */}
-            <Button type="button" onClick={() => { setExitChoiceOpen(false); setConfirmEndForAll(true); }}>
-              סיום לכולם
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={eligibleSuccessors.length === 0}
-              onClick={() => {
-                setExitChoiceOpen(false);
-                setSuccessorPickerOpen(true);
-              }}
-            >
-              יציאה רק שלי
-            </Button>
-            {eligibleSuccessors.length === 0 && (
-              /* Why, not just "no". Handing the table to someone who has not signed
-                 in would leave nobody able to close the night, so the way out is to
-                 get someone in with the room code -- or to end it for everyone. */
-              <p className="t-caption text-[var(--text-2)]">
-                אף אחד עוד לא נכנס לשולחן מהטלפון שלו, אז אין למי להעביר את הניהול.
-                שלחו את הקוד <span dir="ltr" className="money font-bold">{game.code}</span>{" "}
-                למי שממשיך, או סיימו את הערב לכולם.
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setExitChoiceOpen(false)}>ביטול</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

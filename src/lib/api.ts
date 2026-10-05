@@ -39,6 +39,10 @@ export interface GameSummary {
   code: string;
   name: string | null;
   location: string | null;
+  /** Only the primary host, never another member sharing the host's seat. */
+  isHost: boolean;
+  /** Who is sitting, for the open-table card's faces. Empty for a finished night. */
+  seats: { personId: string | null; name: string; avatarKey: string | null }[];
   status: GameStatus;
   createdAt: string;
   closedAt: string | null;
@@ -98,6 +102,7 @@ export interface JoinRosterPlayer {
 export interface JoinGameDetail {
   id: string;
   code: string;
+  /** Null unless the viewer is seated, the host, or an accepted friend of the host. */
   name: string | null;
   status: GameStatus;
   players: JoinRosterPlayer[];
@@ -105,6 +110,7 @@ export interface JoinGameDetail {
    * Every character already worn at this table, including the seats this viewer
    * may not see. The roster itself is filtered to the viewer's own seat, so
    * without this the picker believes the whole set is free and the claim fails.
+   * Empty for a viewer with no claim on the table (see `name`).
    */
   takenAvatarKeys: string[];
   currentPlayerId: string | null;

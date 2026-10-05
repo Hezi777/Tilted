@@ -27,7 +27,7 @@ export default function ErrorScreen({
       <div className="flex flex-col gap-2">
         <h1 className="t-heading">משהו השתבש</h1>
         <p className="t-body ink-3 max-w-[34ch]">
-          הכניסות והריבאיים נשמרו. אפשר לנסות לטעון את המסך מחדש.
+          הכניסות והריביי נשמרו. אפשר לנסות לטעון את המסך מחדש.
         </p>
       </div>
       <div className="flex w-full max-w-[18rem] flex-col gap-2">

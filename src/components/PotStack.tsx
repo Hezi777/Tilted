@@ -9,7 +9,7 @@ const tierAssets: Record<PotStackTier, { src: string; width: number; height: num
   4: { src: "/art/states/pot-stack-4.webp", width: 512, height: 496, className: "max-h-20 max-w-24" },
 };
 
-export function PotStack({ buyInCount, className }: { buyInCount: number; className?: string }) {
+export function PotStack({ buyInCount, className, imageClassName }: { buyInCount: number; className?: string; imageClassName?: string }) {
   const asset = tierAssets[potStackTierForBuyIns(buyInCount)];
   return (
     <span className={cn("flex h-20 w-24 items-end justify-center", className)}>
@@ -20,7 +20,7 @@ export function PotStack({ buyInCount, className }: { buyInCount: number; classN
         sizes="96px"
         alt=""
         aria-hidden="true"
-        className={cn("h-auto w-auto drop-shadow-[0_9px_10px_rgb(0_0_0/0.7)]", asset.className)}
+        className={cn("h-auto w-auto drop-shadow-[0_9px_10px_rgb(0_0_0/0.7)]", asset.className, imageClassName)}
       />
     </span>
   );

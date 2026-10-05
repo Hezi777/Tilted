@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; unavailable?: string; google?: string; error?: string }>;
+  searchParams: Promise<{ next?: string; unavailable?: string; google?: string; error?: string; reset?: string; verified?: string }>;
 }) {
   const params = await searchParams;
   const nextPath = safeNextPath(params.next ?? null);
@@ -20,8 +20,9 @@ export default async function SignInPage({
   let signedIn = false;
   let unavailable = params.unavailable === "1";
   try {
-    const { data: session } = await auth.getSession();
+    const { data: session, error } = await auth.getSession();
     signedIn = Boolean(session?.user);
+    if (error) unavailable = true;
   } catch {
     unavailable = true;
   }
@@ -32,6 +33,7 @@ export default async function SignInPage({
       nextPath={nextPath}
       unavailable={unavailable}
       googleError={params.error ?? (params.google === "failed" ? "failed" : undefined)}
+      notice={params.reset === "success" ? "הסיסמה עודכנה. התחברו עם הסיסמה החדשה." : params.verified === "1" ? "האימייל אומת. אפשר להתחבר." : undefined}
     />
   );
 }

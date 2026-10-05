@@ -50,28 +50,14 @@ export function allSeatsDone(seats: readonly SeatCount[]): boolean {
   return seats.every((seat) => seat.cashOut !== null && seat.countDoneAt !== null);
 }
 
-export interface FlushablePlayer {
-  id: string;
-  chipCounts: Record<string, number>;
-  cashOut: number | null;
-}
-
-export type CashoutSaveBody =
-  | { playerId: string; chipCounts: Record<string, number>; early: false; done: false }
-  | { playerId: string; amount: number; early: false; done: false };
-
 /**
- * The request `CashoutScreen`'s unmount cleanup sends for a seat still inside its
- * 350ms debounce window (`docs/2026-09-audit.md` open item 5). `chipSaveTimers` used
- * to store timeout handles only and cleanup merely cancelled them, so a chip tapped a
- * moment before navigating away was silently lost. This is the exact pending value --
- * never `done: true`, because an unmount is not the explicit "סיימתי לספור" tap.
+ * "עוד 2 שחקנים לספור" -- what is left before the night can close, as one line.
+ *
+ * Hebrew counts one as a noun of its own ("שחקן אחד") and two upward as a number
+ * before the plural, so it cannot be a template with a number dropped in. Returns
+ * `null` when nobody is left, so the caller decides what "finished" says.
  */
-export function buildCashoutFlushBody(
-  player: FlushablePlayer,
-  hasChipSet: boolean,
-): CashoutSaveBody {
-  return hasChipSet
-    ? { playerId: player.id, chipCounts: player.chipCounts, early: false, done: false }
-    : { playerId: player.id, amount: player.cashOut ?? 0, early: false, done: false };
+export function remainingToCountLabel(remaining: number): string | null {
+  if (remaining <= 0) return null;
+  return remaining === 1 ? "עוד שחקן אחד לספור" : `עוד ${remaining} שחקנים לספור`;
 }

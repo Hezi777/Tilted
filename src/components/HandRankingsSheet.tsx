@@ -21,15 +21,19 @@ import { cn } from "@/lib/utils";
  */
 export function HandRankingsSheet({
   children,
+  open,
+  onOpenChange,
   className,
 }: {
-  /** The tap target that opens the sheet, e.g. a button. */
-  children: React.ReactNode;
+  /** The tap target that opens the sheet, e.g. a button. Omit it to drive `open` yourself. */
+  children?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   className?: string;
 }) {
   return (
-    <Drawer>
-      <DrawerTrigger asChild>{children}</DrawerTrigger>
+    <Drawer open={open} onOpenChange={onOpenChange}>
+      {children ? <DrawerTrigger asChild>{children}</DrawerTrigger> : null}
       <DrawerContent className={cn("max-h-[85vh]", className)}>
         <DrawerHeader className="text-start">
           <DrawerTitle>סדר ידיים בפוקר</DrawerTitle>

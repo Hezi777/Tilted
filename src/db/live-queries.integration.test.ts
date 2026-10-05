@@ -175,3 +175,59 @@ describe.skipIf(!hasIntegrationDb)("deleteLivePlayer (integration)", () => {
     }
   });
 });
+
+/**
+ * The host's door rides the live poll: a knock has to move the fingerprint (so the
+ * host's phone reads in full) and appear in the payload for the host and nobody else.
+ */
+describe.skipIf(!hasIntegrationDb)("join requests in the live payload (integration)", () => {
+  it("moves the fingerprint on a knock and an answer, and shows the host alone", async () => {
+    const room = await seedTwoClientRoom();
+    const { db } = await import("@/db");
+    const { joinRequests, people } = await import("@/db/schema");
+    const { randomUUID } = await import("node:crypto");
+    const { eq } = await import("drizzle-orm");
+
+    const knocker = randomUUID();
+    await db.insert(people).values({ id: knocker, name: "דופק בדלת", userId: `user_${knocker}` });
+
+    const before = await room.pollVersion();
+    await db.insert(joinRequests).values({ gameId: room.gameId, personId: knocker });
+    const knocked = await room.pollVersion();
+    expect(knocked).not.toBe(before);
+
+    const hostView = await room.readAs(room.host.personId);
+    expect(hostView?.joinRequests.map((request) => request.personId)).toEqual([knocker]);
+    const guestView = await room.readAs(room.guest.personId);
+    expect(guestView?.joinRequests).toEqual([]);
+
+    await db
+      .update(joinRequests)
+      .set({ rejectedAt: new Date() })
+      .where(eq(joinRequests.personId, knocker));
+    expect(await room.pollVersion()).not.toBe(knocked);
+    expect((await room.readAs(room.host.personId))?.joinRequests).toEqual([]);
+  });
+});
+
+/**
+ * The host's "friends can see and join" switch is drawn from the live payload, so the
+ * payload has to carry it and the fingerprint has to move when it flips -- otherwise the
+ * other phones keep showing the old state until the 30s safety refresh.
+ */
+describe.skipIf(!hasIntegrationDb)("game visibility on the live payload (integration)", () => {
+  it("carries visibility to every seat and moves the fingerprint when it changes", async () => {
+    const room = await seedTwoClientRoom();
+    const lobby = await import("@/db/lobby-queries");
+
+    expect((await room.readAs(room.host.personId))?.visibility).toBe("friends");
+    expect((await room.readAs(room.guest.personId))?.visibility).toBe("friends");
+
+    const before = await room.pollVersion();
+    await lobby.setGameVisibility(room.gameId, room.host.personId, "private");
+
+    expect(await room.pollVersion()).not.toBe(before);
+    expect((await room.readAs(room.host.personId))?.visibility).toBe("private");
+    expect((await room.readAs(room.guest.personId))?.visibility).toBe("private");
+  });
+});

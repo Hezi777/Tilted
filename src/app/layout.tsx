@@ -50,7 +50,7 @@ export const metadata: Metadata = {
         : "http://localhost:3000"),
   ),
   title: "Tilted Poker",
-  description: "ניהול כניסות, ריבאיים וסגירת חשבון בערב פוקר ביתי",
+  description: "ניהול כניסות, ריביי וסגירת חשבון בערב פוקר ביתי",
   manifest: "/manifest.webmanifest",
   // iOS reads none of the manifest -- not its icons, not background_color, not
   // purpose:"maskable". The apple-touch-icon is the whole of it, and it must be opaque:

@@ -8,6 +8,7 @@ import { buyIns, games, people, players } from "@/db/schema";
 import { AVATAR_KEYS, avatarKeyForPlayer } from "@/lib/avatar";
 import { MAX_SEATS } from "@/lib/seat-layout";
 import { resolveSeatActor } from "@/db/cashout-queries";
+import { areFriends } from "@/db/friend-queries";
 import type { JoinGameDetail, PendingInvite } from "@/lib/api";
 import {
   assertCanManageRoster,
@@ -17,7 +18,16 @@ import {
 } from "@/lib/authz";
 import { buildInviteNotificationPayload } from "@/lib/push-payload";
 
-/** Returns only games whose room code is still in circulation. */
+/**
+ * Returns only games whose room code is still in circulation.
+ *
+ * A room code is four characters and guessable, so holding one is enough to *knock* and
+ * nothing more. The name and the avatars already worn at the table are returned only to
+ * somebody who has a claim on the table: a seat (their own, a shared one, or the host's
+ * own), or an accepted friend of the host on a friends-visible table. Anybody else gets exactly what the join page needs
+ * to knock -- id, code, status -- and the same shape as everyone else, so the response
+ * cannot be used to tell a stranger's table from a friend's.
+ */
 export async function getGameByRoomCode(
   code: string,
   actorPersonId: string,
@@ -28,6 +38,7 @@ export async function getGameByRoomCode(
       code: games.code,
       name: games.name,
       status: games.status,
+      visibility: games.visibility,
     })
     .from(games)
     .where(
@@ -65,14 +76,26 @@ export async function getGameByRoomCode(
   const current = visibleRows.find(
     (player) => player.deviceId === actorPersonId,
   );
+  const sharedActor = !visibleRows.length
+    ? await resolveSeatActor(game.id, actorPersonId)
+    : null;
+  // Cheapest test first: a seat needs no extra round trip, and only a stranger pays for
+  // the friendship lookup.
+  const hostPersonId = rosterRows.find((player) => player.isHost)?.personId ?? null;
+  const mayKnow =
+    visibleRows.length > 0 ||
+    sharedActor !== null ||
+    (game.visibility === "friends" &&
+      hostPersonId !== null &&
+      (await areFriends(actorPersonId, hostPersonId)));
   return {
     id: game.id,
     code: game.code,
-    name: game.name,
+    name: mayKnow ? game.name : null,
     status: game.status,
-    takenAvatarKeys: rosterRows
-      .map((player) => player.avatarKey)
-      .filter((key): key is string => key !== null),
+    takenAvatarKeys: mayKnow
+      ? rosterRows.map((player) => player.avatarKey).filter((key): key is string => key !== null)
+      : [],
     players: visibleRows.map((player) => ({
       id: player.id,
       name: player.name,
@@ -83,7 +106,7 @@ export async function getGameByRoomCode(
       claimed: player.deviceId !== null,
       claimedByCurrentDevice: player.deviceId === actorPersonId,
     })),
-    currentPlayerId: current?.id ?? null,
+    currentPlayerId: current?.id ?? sharedActor?.id ?? null,
     currentPlayerIsHost: current?.isHost ?? false,
   };
 }
@@ -165,6 +188,7 @@ export async function joinGameByCode(
   code: string,
   actorPersonId: string,
   expectedGameId?: string,
+  requireHostFriendship = false,
 ): Promise<{ gameId: string; playerId: string }> {
   const [game] = await db
     .select({ id: games.id, buyIn: games.buyIn })
@@ -203,6 +227,9 @@ export async function joinGameByCode(
     return { gameId: game.id, playerId: existing.id };
   }
 
+  const sharedActor = await resolveSeatActor(game.id, actorPersonId);
+  if (sharedActor) return { gameId: game.id, playerId: sharedActor.id };
+
   if (seated.length >= MAX_SEATS) throw new RosterConflictError(`השולחן מוגבל ל-${MAX_SEATS} מקומות`);
 
   const avatarKey = avatarKeyForPlayer(
@@ -214,8 +241,25 @@ export async function joinGameByCode(
   const playerId = randomUUID();
   const result = await db.execute<{ player_id: string }>(sql`
     WITH active_game AS (
-      SELECT id, buy_in FROM ${games}
-      WHERE id = ${game.id}::uuid AND status = 'active'
+      SELECT g.id, g.buy_in FROM ${games} g
+      WHERE g.id = ${game.id}::uuid AND g.status = 'active'
+        -- Lobby authorization must survive the precheck-to-insert gap. Signed
+        -- invitations remain valid on private tables and do not require friendship.
+        AND (
+          ${!requireHostFriendship}
+          OR (
+            g.visibility = 'friends'
+            AND EXISTS (
+              SELECT 1 FROM players host_seat
+              JOIN friendships f ON (
+                (f.requester_id = ${actorPersonId}::uuid AND f.addressee_id = host_seat.person_id)
+                OR (f.addressee_id = ${actorPersonId}::uuid AND f.requester_id = host_seat.person_id)
+              )
+              WHERE host_seat.game_id = g.id AND host_seat.is_host
+                AND host_seat.deleted_at IS NULL AND f.status = 'accepted'
+            )
+          )
+        )
       FOR UPDATE
     ), inserted_player AS (
       INSERT INTO ${players}
@@ -251,10 +295,20 @@ export async function joinGameByCode(
     -- The seat's primary occupant gets a seat_members row too (plan item 9): the
     -- only thing that makes seat_members' own person-uniqueness sufficient to stop
     -- one Person holding two seats at one table.
+    ), released_members AS (
+      DELETE FROM seat_members sm
+      USING ${players} removed
+      WHERE sm.game_id = ${game.id}::uuid AND sm.person_id = ${person.id}::uuid
+        AND removed.id = sm.player_id AND removed.deleted_at IS NOT NULL
+        AND EXISTS (SELECT 1 FROM inserted_player)
+      RETURNING sm.id
     ), inserted_seat_member AS (
       INSERT INTO seat_members (id, game_id, player_id, person_id)
       SELECT ${randomUUID()}::uuid, p.game_id, p.id, ${person.id}::uuid
       FROM inserted_player p
+      -- Read the cleanup before inserting so old removals cannot retain the
+      -- unique membership. A live membership still conflicts and rolls back.
+      CROSS JOIN (SELECT count(*) FROM released_members) released
     ), cleared_request AS (
       DELETE FROM join_requests
       WHERE game_id = ${game.id}::uuid AND person_id = ${person.id}::uuid
@@ -358,6 +412,10 @@ export async function declineInvite(
       FROM target
       WHERE p.id = target.id
       RETURNING p.id
+    ), released_members AS (
+      DELETE FROM seat_members sm
+      USING deleted_player p
+      WHERE sm.player_id = p.id AND sm.game_id = ${gameId}::uuid
     )
     SELECT id FROM deleted_player
   `);
@@ -470,6 +528,8 @@ export async function addPlayerToGame(
     .limit(1);
   if (duplicate) throw new RosterConflictError();
 
+  if (await resolveSeatActor(gameId, person.id)) throw new RosterConflictError();
+
   const playerId = randomUUID();
 
   // No buy-in yet: the seat costs nothing until its owner accepts it. `joinGameByCode`
@@ -504,10 +564,18 @@ export async function addPlayerToGame(
           RETURNING id
         -- The seat's primary occupant gets a seat_members row too (plan item 9),
         -- same as every other seat-creation path in this file.
+        ), released_members AS (
+          DELETE FROM seat_members sm
+          USING ${players} removed
+          WHERE sm.game_id = ${gameId}::uuid AND sm.person_id = ${person.id}::uuid
+            AND removed.id = sm.player_id AND removed.deleted_at IS NOT NULL
+            AND EXISTS (SELECT 1 FROM inserted_player)
+          RETURNING sm.id
         ), inserted_seat_member AS (
           INSERT INTO seat_members (id, game_id, player_id, person_id)
           SELECT ${randomUUID()}::uuid, ${gameId}::uuid, p.id, ${person.id}::uuid
           FROM inserted_player p
+          CROSS JOIN (SELECT count(*) FROM released_members) released
         )
         SELECT id FROM inserted_player
       `);
@@ -545,40 +613,6 @@ export async function addPlayerToGame(
   );
 
   return { id: playerId };
-}
-
-/** Releases a seat only after the shared host roster guard has passed. */
-export async function releasePlayerClaim(
-  gameId: string,
-  playerId: string,
-  actorPersonId: string,
-): Promise<void> {
-  const context = await getRosterContext(gameId, actorPersonId);
-  if (!context) throw new Error("המשחק לא נמצא");
-  const actor = requireActor(context.actor as ActorPlayer | null);
-  assertCanManageRoster(context.game.status as GameStatus, actor);
-
-  const result = await db.execute<{ id: string }>(sql`
-    WITH active_game AS (
-      SELECT id FROM ${games}
-      WHERE id = ${gameId}::uuid AND status = 'active'
-      FOR UPDATE
-    ), released AS (
-      UPDATE ${players} p
-      SET device_id = NULL
-      FROM active_game g
-      WHERE p.id = ${playerId}::uuid
-        AND p.game_id = g.id
-        AND p.deleted_at IS NULL
-        AND p.device_id IS NOT NULL
-      RETURNING p.id
-    )
-    SELECT id FROM released
-  `);
-
-  if (!result.rows[0]) {
-    throw new RosterConflictError("המקום לא נמצא או שהמשחק כבר לא פעיל");
-  }
 }
 
 /**

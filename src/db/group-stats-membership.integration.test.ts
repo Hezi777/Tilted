@@ -1,20 +1,4 @@
-/**
- * Wave 4, item B (owner reversal of part of brief item 4): `loadGroupStats`'s member
- * list is driven from `people` where `user_id IS NOT NULL`, with play history
- * LEFT-joined -- not from `players` inner-joined to `people`, which made membership a
- * side effect of having played. See PLAN.md "Wave 4 scope" for the full reasoning.
- *
- * This is explicitly flagged there as "the single most dangerous change left in the
- * run": membership and the statistics beside it now come from *different* row
- * filters, which is exactly the "two aggregates, one row filter" shape AGENTS.md
- * documents having shipped here twice, silently, as zeros. These tests pin both
- * sides: membership must widen, and the count beside it must not widen with it.
- *
- * `src/db/group-stats.integration.test.ts` (wave 1a) asserted the opposite --
- * disjoint, viewer-scoped crews -- which is the delivered behaviour this change
- * deliberately undoes on the owner's instruction. That test is not edited here; its
- * "disjoint crews" case is now expected to fail, and that is reported separately.
- */
+/** Directory privacy and closed-night statistics use separate, intentional scopes. */
 
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -59,20 +43,33 @@ async function seedGame(
   return gameId;
 }
 
-describe.skipIf(!hasIntegrationDb)("loadGroupStats membership (wave 4, item B)", () => {
+describe.skipIf(!hasIntegrationDb)("loadGroupStats membership", () => {
   let groupStats: typeof import("@/db/group-stats");
 
   beforeAll(async () => {
     groupStats = await import("@/db/group-stats");
   });
 
-  it("a person with an account and no shared night appears, with zero nights", async () => {
+  it("an accepted friend with no shared night appears with zero nights, strangers and pending requests do not", async () => {
     const viewer = await seedPerson(`user_${randomUUID()}`, "הצופה");
     await seedGame("closed", [{ personId: viewer }]);
     const strangerWithAccount = await seedPerson(`user_${randomUUID()}`, "זר עם חשבון");
+    const friend = await seedPerson(`user_${randomUUID()}`, "חבר חדש");
+    const pending = await seedPerson(`user_${randomUUID()}`, "בקשה ממתינה");
+    const { db } = await import("@/db");
+    const { friendships } = await import("@/db/schema");
+    await db.insert(friendships).values([
+      { requesterId: friend, addresseeId: viewer, status: "accepted", acceptedAt: new Date() },
+      { requesterId: viewer, addresseeId: pending },
+    ]);
+    // A friend's separate night must not leak into the viewer's attendance figures.
+    await seedGame("closed", [{ personId: friend }]);
 
     const stats = await groupStats.loadGroupStats(viewer);
-    const member = stats.members.find((m) => m.personId === strangerWithAccount);
+    expect(stats.members.some((m) => m.personId === viewer)).toBe(true);
+    expect(stats.members.some((m) => m.personId === strangerWithAccount)).toBe(false);
+    expect(stats.members.some((m) => m.personId === pending)).toBe(false);
+    const member = stats.members.find((m) => m.personId === friend);
     expect(member).toBeDefined();
     expect(member?.nightsPlayed).toBe(0);
     expect(member?.lastPlayedAt).toBeNull();

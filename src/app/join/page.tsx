@@ -1,12 +1,8 @@
 "use client";
 
-import { motion, useReducedMotion } from "framer-motion";
-import { motionSafe, rise, stagger } from "@/lib/motion";
-
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { AppHeader } from "@/components/AppHeader";
-import { ChipAvatar } from "@/components/ChipAvatar";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -14,20 +10,11 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiFetch, ApiError } from "@/lib/api";
 import { ArcPill } from "@/components/ui/arc-pill";
-import type { GameSummary, JoinGameDetail, JoinRosterPlayer } from "@/lib/api";
-import { selectableAvatarKeys } from "@/lib/avatar";
+import type { GameSummary, JoinGameDetail } from "@/lib/api";
 import { useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 import {
@@ -37,19 +24,16 @@ import {
 
 /** The spoken-code join flow. The game permalink always switches to its UUID. */
 export default function JoinPage() {
-  const reduceMotion = useReducedMotion();
   const router = useRouter();
   const pathname = usePathname();
   const invite = useSearchParams().get("invite");
   const identity = useIdentity();
   const autoJoinStarted = useRef(false);
+  const autoSeatStarted = useRef<string | null>(null);
   const [code, setCode] = useState("");
   const [game, setGame] = useState<JoinGameDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [claiming, setClaiming] = useState<string | null>(null);
-  const [avatarPlayer, setAvatarPlayer] = useState<JoinRosterPlayer | null>(null);
-  const [selectedAvatar, setSelectedAvatar] = useState<string | null>(null);
   const [takingSeat, setTakingSeat] = useState(false);
   // True from the moment we knock until the host answers one way or the other.
   const [pending, setPending] = useState(false);
@@ -122,23 +106,6 @@ export default function JoinPage() {
     window.setTimeout(() => void findGame(routeCode), 0);
   }, [findGame, routeCode]);
 
-  // The roster only ever carries this viewer's own seat, so the characters the rest
-  // of the table is already wearing arrive separately. Without them the picker offers
-  // a face that is taken and the claim comes back 409.
-  const choices = useMemo(
-    () => selectableAvatarKeys(identity?.avatarKey ?? null),
-    [identity?.avatarKey],
-  );
-  const takenByOthers = useCallback(
-    (player: JoinRosterPlayer | null) =>
-      new Set(
-        (game?.takenAvatarKeys ?? []).filter(
-          (key) => key !== (player?.avatarKey ?? null),
-        ),
-      ),
-    [game],
-  );
-
   // While the host has not answered yet. Polls its own standing rather than the game,
   // because until the seat exists there is no game payload this person may read.
   useEffect(() => {
@@ -179,26 +146,18 @@ export default function JoinPage() {
     };
   }, [pending, game, router]);
 
-  async function claim(player: JoinRosterPlayer, avatarKey: string) {
+  // The host seated this account before it ever opened the link. Opening the link is
+  // the acceptance -- the same call the notifications panel makes.
+  async function acceptSeat(playerId: string) {
     if (!game) return;
-    setClaiming(player.id);
+    setTakingSeat(true);
     setError(null);
     try {
-      await apiFetch(`/api/players/${player.id}/claim`, {
-        method: "POST",
-        body: JSON.stringify({ gameId: game.id, avatarKey }),
-      });
+      await apiFetch(`/api/game/${game.id}/invites/${playerId}`, { method: "POST" });
       router.replace(`/game/${game.id}`);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "תפיסת המקום נכשלה");
-      setClaiming(null);
-      // A concurrent claim can change the badge; refresh the roster before retrying.
-      try {
-        const refreshed = await apiFetch<JoinGameDetail>(`/api/games/${game.code}`);
-        setGame(refreshed);
-      } catch {
-        // Keep the original, actionable conflict visible if the refresh also fails.
-      }
+      setError(err instanceof ApiError ? err.message : "ההצטרפות נכשלה");
+      setTakingSeat(false);
     }
   }
 
@@ -229,16 +188,20 @@ export default function JoinPage() {
     }
   }
 
-  function chooseAvatar(player: JoinRosterPlayer) {
-    if (!game) return;
-    const occupied = takenByOthers(player);
-    const firstAvailable =
-      (player.avatarKey && !occupied.has(player.avatarKey) ? player.avatarKey : null) ??
-      choices.find((key) => !occupied.has(key)) ??
-      null;
-    setSelectedAvatar(firstAvailable);
-    setAvatarPlayer(player);
-  }
+  // Arriving through a link is the intent to join, so do it rather than ask for a
+  // second tap: an unclaimed seat the host made is accepted, anybody else knocks (or,
+  // holding a host-signed link, sits). A code typed by hand still waits for a tap, so a
+  // typo that happens to hit a real table does not knock at a stranger.
+  const ownSeat = game?.players[0] ?? null;
+  useEffect(() => {
+    if (!routeCode || !game || game.status !== "active") return;
+    if (autoSeatStarted.current === game.id) return;
+    autoSeatStarted.current = game.id;
+    const seatId = game.players[0]?.id ?? null;
+    window.setTimeout(() => void (seatId ? acceptSeat(seatId) : takeSeat()), 0);
+    // acceptSeat/takeSeat close over `game`, which is the dependency that matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeCode, game]);
 
   // Fast path: this account already has an open seat somewhere. Asking it to hunt
   // for a code it never needed is friction the
@@ -380,127 +343,36 @@ export default function JoinPage() {
                 </CardContent>
               </Card>
             ) : (
-              game.players.length === 0 && (
-                <Card className="surface-card shadow-none">
-                  <CardContent className="flex flex-col gap-3">
-                    <p className="t-body text-[var(--text-2)]">
-                      {game.status === "active"
-                        ? invite
+              <Card className="surface-card shadow-none">
+                <CardContent className="flex flex-col gap-3">
+                  <p className="t-body text-[var(--text-2)]">
+                    {game.status !== "active"
+                      ? "השולחן כבר לא מקבל שחקנים חדשים."
+                      : ownSeat
+                        ? "המארח שמר לכם מקום."
+                        : invite
                           ? "השולחן פתוח. ההזמנה הזו מאפשרת להצטרף מיד."
-                          : "השולחן פתוח. שולחים בקשה למארח, והוא מאשר אתכם פנימה."
-                        : "השולחן כבר לא מקבל שחקנים חדשים."}
-                    </p>
-                    {game.status === "active" && (
-                      <Button
-                        className="w-full"
-                        disabled={takingSeat}
-                        onClick={() => void takeSeat()}
-                      >
-                        {takingSeat ? "מצטרפים..." : invite ? "הצטרפו לשולחן" : "בקשו להצטרף"}
-                      </Button>
-                    )}
-                  </CardContent>
-                </Card>
-              )
+                          : "השולחן פתוח. שולחים בקשה למארח, והוא מאשר אתכם פנימה."}
+                  </p>
+                  {game.status === "active" && (
+                    <Button
+                      className="w-full"
+                      disabled={takingSeat}
+                      onClick={() => void (ownSeat ? acceptSeat(ownSeat.id) : takeSeat())}
+                    >
+                      {takingSeat
+                        ? "מצטרפים..."
+                        : ownSeat || invite
+                          ? "הצטרפו לשולחן"
+                          : "בקשו להצטרף"}
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
             )}
-            {/* The moment the code spoken across the room resolves into the faces of
-                the people in it. It used to arrive with no bridge at all. */}
-            <motion.div
-              variants={motionSafe(stagger, reduceMotion)}
-              initial="hidden"
-              animate="show"
-              className="flex flex-col gap-2"
-            >
-              {game.players.map((player) => (
-                <motion.div key={player.id} variants={motionSafe(rise, reduceMotion)}>
-                <Card className="surface-card shadow-none" size="sm">
-                  <CardHeader className="flex flex-row items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ChipAvatar avatarKey={player.avatarKey} name={player.name} className="size-12" />
-                      <CardTitle className="t-title truncate">
-                        {player.name}
-                        {player.nickname ? ` (${player.nickname})` : ""}
-                        {player.isHost && (
-                          <span className="t-caption ms-2 text-[var(--text-2)]">
-                            מארח
-                          </span>
-                        )}
-                      </CardTitle>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-2">
-                    {player.claimedByCurrentDevice ? (
-                      <Button
-                        className="w-full"
-                        onClick={() => router.replace(`/game/${game.id}`)}
-                      >
-                        המשך למשחק
-                      </Button>
-                    ) : player.claimed ? (
-                      <p className="t-body rounded-[16px] bg-ink-800 px-4 py-3 text-destructive">
-                        אי אפשר להצטרף למקום הזה כרגע. בקשו מהמארח לשחרר אותו.
-                      </p>
-                    ) : (
-                      <Button
-                        className="w-full"
-                        disabled={claiming === player.id || game.status !== "active"}
-                        onClick={() => chooseAvatar(player)}
-                      >
-                        {claiming === player.id ? "שומר..." : "זה אני"}
-                      </Button>
-                    )}
-                  </CardContent>
-                </Card>
-                </motion.div>
-              ))}
-            </motion.div>
           </section>
         )}
       </div>
-
-      <Dialog open={avatarPlayer !== null} onOpenChange={(open) => !open && setAvatarPlayer(null)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>בוחרים דמות לשולחן</DialogTitle>
-            <DialogDescription>הדמויות שכבר יושבות בשולחן לא זמינות.</DialogDescription>
-          </DialogHeader>
-          <div className="grid grid-cols-4 gap-2" role="radiogroup" aria-label="בחירת דמות">
-            {choices.map((avatarKey, index) => {
-              const taken = takenByOthers(avatarPlayer).has(avatarKey);
-              const selected = selectedAvatar === avatarKey;
-              return (
-                <Button
-                  key={avatarKey}
-                  type="button"
-                  variant="ghost"
-                  role="radio"
-                  aria-checked={selected}
-                  aria-label={`דמות ${index + 1}${taken ? ", תפוסה" : ""}`}
-                  disabled={taken}
-                  className="relative h-auto aspect-square rounded-full p-1 disabled:opacity-20"
-                  onClick={() => setSelectedAvatar(avatarKey)}
-                >
-                  <ChipAvatar avatarKey={avatarKey} name={`דמות ${index + 1}`} className={selected ? "size-full ring-2 ring-ring" : "size-full"} />
-                </Button>
-              );
-            })}
-          </div>
-          <DialogFooter>
-            <Button
-              type="button"
-              disabled={!avatarPlayer || !selectedAvatar || claiming === avatarPlayer.id}
-              onClick={() => {
-                if (avatarPlayer && selectedAvatar) void claim(avatarPlayer, selectedAvatar);
-              }}
-            >
-              זו הדמות שלי
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => setAvatarPlayer(null)}>
-              חזרה לרשימה
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </main>
   );
 }

@@ -1,9 +1,9 @@
-/** Queries for the v2 music shelf and memorable-hand journal (plan items 11/12). */
+/** Queries for the memorable-hand journal (plan item 12). */
 
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { db } from "@/db";
-import { games, handPlayers, hands, players, playlists } from "@/db/schema";
+import { games, handPlayers, hands, players } from "@/db/schema";
 import {
   parseHandBoard,
   serializeHandBoard,
@@ -22,13 +22,6 @@ export class MusicHandAccessError extends Error {
     this.name = "MusicHandAccessError";
     this.status = status;
   }
-}
-
-export interface PlaylistRecord {
-  id: string;
-  name: string;
-  url: string;
-  sortOrder: number;
 }
 
 export interface HandPlayerInput {
@@ -94,87 +87,6 @@ async function requireActiveHost(
   if (!access.isHost) throw new MusicHandAccessError("רק המארח יכול לבצע את הפעולה");
   if (access.status !== "active") {
     throw new MusicHandAccessError("המשחק כבר לא פעיל", 409);
-  }
-}
-
-/** The global poker-playlist shelf, readable from a game the viewer participates in. */
-export async function listPlaylistsForParticipant(
-  gameId: string,
-  personId: string,
-): Promise<PlaylistRecord[]> {
-  await requireGameAccess(gameId, personId);
-  return db
-    .select({
-      id: playlists.id,
-      name: playlists.name,
-      url: playlists.url,
-      sortOrder: playlists.sortOrder,
-    })
-    .from(playlists)
-    .orderBy(asc(playlists.sortOrder), asc(playlists.name));
-}
-
-export async function createPlaylist(
-  gameId: string,
-  personId: string,
-  input: { name: string; url: string },
-): Promise<PlaylistRecord> {
-  await requireActiveHost(gameId, personId);
-  const existing = await db
-    .select({ sortOrder: playlists.sortOrder })
-    .from(playlists)
-    .orderBy(desc(playlists.sortOrder))
-    .limit(1);
-  const [created] = await db
-    .insert(playlists)
-    .values({
-      name: input.name,
-      url: input.url,
-      sortOrder: (existing[0]?.sortOrder ?? -1) + 1,
-      createdByPersonId: personId,
-    })
-    .returning({
-      id: playlists.id,
-      name: playlists.name,
-      url: playlists.url,
-      sortOrder: playlists.sortOrder,
-    });
-  return created;
-}
-
-/**
- * Removes a playlist from the shared shelf.
- *
- * Hosting a table is what lets you touch the shelf at all; owning the row is what says
- * *which* row. Both are required, because the shelf is global: without the ownership
- * predicate in the DELETE itself, being host of any game -- including one you opened a
- * second ago -- deleted anybody's entry.
- *
- * `isAdmin` exists for the rows that predate `created_by_person_id` and so have no
- * owner to match. It is derived from the session by the caller, never sent by a client.
- */
-export async function deletePlaylist(
-  gameId: string,
-  personId: string,
-  playlistId: string,
-  isAdmin = false,
-): Promise<void> {
-  await requireActiveHost(gameId, personId);
-  const removed = await db
-    .delete(playlists)
-    .where(
-      isAdmin
-        ? eq(playlists.id, playlistId)
-        : and(
-            eq(playlists.id, playlistId),
-            eq(playlists.createdByPersonId, personId),
-          ),
-    )
-    .returning({ id: playlists.id });
-  if (removed.length === 0) {
-    // Deliberately the same answer whether the row is missing or simply not yours --
-    // the shelf is shared, so "it exists but is someone else's" is not worth confirming.
-    throw new MusicHandAccessError("הפלייליסט לא נמצא", 404);
   }
 }
 

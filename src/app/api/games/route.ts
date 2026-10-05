@@ -17,6 +17,8 @@ const createGameSchema = z.object({
   personIds: z.array(z.string().uuid()).min(1).max(MAX_SEATS),
   chipSetId: z.string().uuid().nullable().optional(),
   resultEntry: z.enum(["host_only", "players"]).optional(),
+  // Friends lobby: who sees this table. Omitted means 'friends' (the column default).
+  visibility: z.enum(["friends", "private"]).optional(),
 });
 
 /** Past + current games this device has a seat in. Spec 5.1. */

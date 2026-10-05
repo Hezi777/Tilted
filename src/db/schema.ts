@@ -39,6 +39,15 @@ export const gameStatusEnum = pgEnum("game_status", [
   "cancelled",
 ]);
 
+/**
+ * Who may see an open table in their lobby. 'friends' lists it for the host's accepted
+ * friends; 'private' keeps it to the room link and code. Never a way to read amounts or
+ * the location -- the lobby projection carries neither.
+ */
+export const gameVisibilityEnum = pgEnum("game_visibility", ["friends", "private"]);
+
+export const friendshipStatusEnum = pgEnum("friendship_status", ["pending", "accepted"]);
+
 export const buyInKindEnum = pgEnum("buy_in_kind", ["initial", "rebuy"]);
 
 /**
@@ -87,6 +96,8 @@ export const games = pgTable(
     chipSetId: uuid("chip_set_id").references((): AnyPgColumn => chipSets.id),
     // v2: who may enter results at settlement (requirements item 4).
     resultEntry: resultEntryEnum("result_entry").notNull().default("host_only"),
+    // Friends lobby: who may see this table listed on their home screen.
+    visibility: gameVisibilityEnum("visibility").notNull().default("friends"),
     // v2: only this person may delete the game from history (plan item 3).
     createdByPersonId: uuid("created_by_person_id").references(
       (): AnyPgColumn => people.id,
@@ -703,5 +714,41 @@ export const seatMembers = pgTable(
       table.personId,
     ),
     index("seat_members_player_id_idx").on(table.playerId),
+  ],
+);
+
+/**
+ * A mutual friendship, request then accept. One row per unordered pair: the unique index
+ * is on (least, greatest) of the two ids, so A->B and B->A cannot both exist. A declined
+ * or removed friendship is deleted rather than flagged -- "not now", never a ban, the same
+ * reasoning `join_requests` documents.
+ *
+ * Friends are the only audience for an open table (`games.visibility`), which is why
+ * adding one is by request or by a signed personal link and never by searching accounts.
+ */
+export const friendships = pgTable(
+  "friendships",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    requesterId: uuid("requester_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    addresseeId: uuid("addressee_id")
+      .notNull()
+      .references(() => people.id, { onDelete: "cascade" }),
+    status: friendshipStatusEnum("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex("friendships_pair_unique").on(
+      sql`least(${table.requesterId}, ${table.addresseeId})`,
+      sql`greatest(${table.requesterId}, ${table.addresseeId})`,
+    ),
+    index("friendships_requester_id_idx").on(table.requesterId),
+    index("friendships_addressee_id_idx").on(table.addresseeId),
+    check("friendships_distinct_people", sql`${table.requesterId} <> ${table.addresseeId}`),
   ],
 );

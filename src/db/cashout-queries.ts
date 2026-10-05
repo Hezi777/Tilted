@@ -339,6 +339,85 @@ export async function getCashoutState(
   };
 }
 
+/**
+ * A fingerprint of everything the cash-out screen draws, in one statement.
+ *
+ * The screen used to read the whole state every 1.2s on every phone for the length of
+ * the count -- five reads each time, to be told "nothing changed" between two chip
+ * counts. Phones now ask this instead and read in full only when the answer moves, the
+ * same pattern as `getLiveGameVersion` (and for the same reason: on a free plan the
+ * meter is the database's awake time, not its query count).
+ *
+ * Every aggregate is taken over the one `live` row set -- seats not removed -- the same
+ * filter `getCashoutState` and `closeSettlingGame` use. A removed seat's cash-out and
+ * buy-ins therefore leave the fingerprint with it, as they leave the screen. Columns are
+ * spelled out per table: a drizzle column interpolated into a `sql` template renders
+ * unqualified, and inside a CTE over `cash_outs` an `id` or `player_id` would silently
+ * bind to the wrong table.
+ *
+ * It hashes whole rows, not counts or sums, because two seats swapping amounts changes
+ * neither. The caller still re-reads in full on a slow timer, so a field this misses
+ * (a renamed Person on "entered by") costs seconds of staleness, never a wrong number.
+ */
+export async function getCashoutVersion(gameId: string): Promise<string | null> {
+  const result = await db.execute<{ version: string }>(sql`
+    WITH live AS (
+      SELECT p.id, p.name, p.avatar_key, p.count_done_at, p.settled_at
+      FROM players p
+      WHERE p.game_id = ${gameId}::uuid AND p.deleted_at IS NULL
+    ), seats AS (
+      SELECT coalesce(string_agg(
+        live.id::text || ':' || live.name || ':' || coalesce(live.avatar_key, '')
+          || ':' || coalesce(live.count_done_at::text, '')
+          || ':' || coalesce(live.settled_at::text, ''),
+        ',' ORDER BY live.id
+      ), '') AS f
+      FROM live
+    ), results AS (
+      SELECT coalesce(string_agg(
+        co.player_id::text || ':' || co.amount::text || ':' || co.adjustment::text
+          || ':' || coalesce(co.entered_by_person_id::text, ''),
+        ',' ORDER BY co.player_id
+      ), '') AS f
+      FROM cash_outs co
+      JOIN live ON live.id = co.player_id
+      WHERE co.game_id = ${gameId}::uuid
+    ), chips AS (
+      SELECT count(*)::text || '/' || coalesce(sum(cc.count), 0)::text AS f
+      FROM cash_out_chips cc
+      JOIN cash_outs co ON co.id = cc.cash_out_id
+      JOIN live ON live.id = co.player_id
+      WHERE co.game_id = ${gameId}::uuid
+    ), money AS (
+      SELECT count(*)::text || '/' || coalesce(sum(bi.amount), 0)::text AS f
+      FROM buy_ins bi
+      JOIN live ON live.id = bi.player_id
+      WHERE bi.game_id = ${gameId}::uuid AND bi.deleted_at IS NULL
+    ), members AS (
+      SELECT count(*)::text AS f
+      FROM seat_members sm
+      JOIN live ON live.id = sm.player_id
+      WHERE sm.game_id = ${gameId}::uuid
+    )
+    SELECT md5(
+      g.status::text
+      || '|' || coalesce(g.name, '')
+      || '|' || g.mismatch_kind::text
+      || '|' || coalesce(g.mismatch_amount::text, '')
+      || '|' || coalesce(g.mismatch_player_id::text, '')
+      || '|' || coalesce(g.chip_set_id::text, '')
+      || '|' || seats.f
+      || '|' || results.f
+      || '|' || chips.f
+      || '|' || money.f
+      || '|' || members.f
+    ) AS version
+    FROM games g, seats, results, chips, money, members
+    WHERE g.id = ${gameId}::uuid
+  `);
+  return result.rows[0]?.version ?? null;
+}
+
 function assertAmount(amount: number): asserts amount is number {
   if (!Number.isInteger(amount) || amount < 0 || amount > MAX_AGOROT) {
     throw new Error("סכום לא תקין");
@@ -1005,7 +1084,12 @@ export async function attachSeatMember(
             AND host.is_host
         )
       )
-    ON CONFLICT (game_id, person_id) DO NOTHING
+    ON CONFLICT (game_id, person_id) DO UPDATE
+    SET player_id = EXCLUDED.player_id, created_at = now()
+    WHERE EXISTS (
+      SELECT 1 FROM players removed
+      WHERE removed.id = seat_members.player_id AND removed.deleted_at IS NOT NULL
+    )
     RETURNING id
   `);
   if (!result.rows[0]) {

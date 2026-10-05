@@ -8,12 +8,12 @@ import { requireViewer } from "@/lib/auth/session";
 const codeSchema = z.string().transform(normalizeRoomCode).refine(isValidRoomCode);
 
 /**
- * Read-only table state for a signed-in person holding the room code.
+ * Read-only table state for a seated player, or an accepted friend of the host on a
+ * friends-visible table. The code alone is not an entitlement.
  *
- * Still behind a session -- `AGENTS.md` requires an account to reach anything -- but
- * deliberately not behind a seat, because the whole point is the people who do not have
- * one. What it returns is the narrow projection in `watch-queries.ts`: names, totals and
- * the pot. No phone numbers, no buy-in ids, no way to write anything.
+ * What it returns is the narrow projection in `watch-queries.ts`: names, totals and
+ * the pot. No phone numbers, no buy-in ids, no way to write anything. "No such table"
+ * and "not yours to see" are the same 404, so a guessed code reveals nothing.
  */
 export async function GET(
   _request: NextRequest,
@@ -27,7 +27,7 @@ export async function GET(
     return NextResponse.json<ApiErrorBody>({ error: "קוד חדר לא תקין" }, { status: 400 });
   }
 
-  const game = await getWatchGame(parsed.data);
+  const game = await getWatchGame(parsed.data, viewer.person.id);
   if (!game) {
     return NextResponse.json<ApiErrorBody>(
       { error: "אין שולחן פתוח עם הקוד הזה" },

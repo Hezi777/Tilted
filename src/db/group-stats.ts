@@ -14,10 +14,11 @@
 
 import "server-only";
 
-import { and, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { games, people, players } from "@/db/schema";
 import { agorot, type Agorot } from "@/lib/money";
+import { visiblePeopleWhere } from "@/db/people-roster-queries";
 
 export interface GroupMember {
   personId: string;
@@ -41,8 +42,8 @@ export interface GroupStats {
 }
 
 /**
- * Scoped to the people the viewer has actually played with, the same way the roster is.
- * A person who has never shared a table with the viewer is not part of their group.
+ * Membership is the viewer's accepted friends and past table companions. Statistics
+ * still count only closed nights shared with the viewer; a new friend starts at zero.
  */
 export async function loadGroupStats(viewerPersonId: string): Promise<GroupStats> {
   const viewerGames = db
@@ -64,17 +65,9 @@ export async function loadGroupStats(viewerPersonId: string): Promise<GroupStats
       })
       .from(games)
       .where(and(eq(games.status, "closed"), sql`${games.id} in ${viewerGames}`)),
-    // Wave 4, item B (owner reversal of part of brief item 4): membership is now
-    // driven from `people`, not from having played -- an account holder who has
-    // never finished a shared night still belongs to the group, with zero nights.
-    // `players`/`games` are LEFT-joined, and their scoping (closed, shared with the
-    // viewer) lives in the JOIN's own ON clause, not in WHERE -- a WHERE predicate on
-    // a LEFT-joined column turns it back into an INNER JOIN by rejecting every row
-    // whose join found nothing, which is exactly how this shipped as a silent zero
-    // twice before (AGENTS.md's "two aggregates, one row filter" warning). Membership
-    // (people.user_id IS NOT NULL) and the play-history figures beside it are
-    // deliberately two different row filters this time -- that is the whole point of
-    // the change, not a bug to fix.
+    // Directory scope is independent of closed-night counts: friends without shared
+    // nights stay visible with zero figures. Keep the history scope in the LEFT JOIN
+    // rather than WHERE, which would hide those friends entirely.
     db
       .select({
         personId: people.id,
@@ -97,7 +90,7 @@ export async function loadGroupStats(viewerPersonId: string): Promise<GroupStats
           sql`${games.id} in ${viewerGames}`,
         ),
       )
-      .where(isNotNull(people.userId))
+      .where(visiblePeopleWhere(viewerPersonId))
       .groupBy(people.id, people.name, people.nickname, people.avatarKey)
       .orderBy(desc(sql`count(${games.id})`)),
   ]);

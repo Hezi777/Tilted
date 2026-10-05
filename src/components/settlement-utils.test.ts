@@ -34,7 +34,7 @@ describe("settlement voice", () => {
       { id: "winner", name: "דין", seatOrder: 1, net: 100, outcome: "winner", totalIn: 0, buyInCount: 5, cashOut: 0, adjustment: 0 },
     ] as const;
     expect(settlementVoiceLine("game-two", players)).toBe(
-      "קאמבק מהסרטים: דין בראש הערימה אחרי 4 ריבאיים.",
+      "קאמבק מהסרטים: דין בראש הערימה אחרי 4 ריביי.",
     );
   });
 });

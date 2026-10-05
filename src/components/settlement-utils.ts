@@ -20,7 +20,7 @@ export function settlementVoiceLine(
 
   const rebuyCount = Math.max(0, (winner.buyInCount ?? 1) - 1);
   if (rebuyCount >= 3) {
-    return `קאמבק מהסרטים: ${winner.name} בראש הערימה אחרי ${rebuyCount} ריבאיים.`;
+    return `קאמבק מהסרטים: ${winner.name} בראש הערימה אחרי ${rebuyCount} ריביי.`;
   }
 
   const lines = [

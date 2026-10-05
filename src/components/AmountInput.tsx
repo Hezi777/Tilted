@@ -9,6 +9,8 @@ interface AmountInputProps {
   onChange: (amount: number | null) => void;
   onCommit: (amount: number) => void;
   disabled?: boolean;
+  /** Opens the keypad on mount. For a field the person just asked for, never a page load. */
+  autoFocus?: boolean;
   "aria-label"?: string;
 }
 
@@ -18,6 +20,7 @@ export function AmountInput({
   onChange,
   onCommit,
   disabled,
+  autoFocus,
   "aria-label": ariaLabel,
 }: AmountInputProps) {
   const [text, setText] = React.useState(() =>
@@ -53,7 +56,9 @@ export function AmountInput({
     <Input
       aria-label={ariaLabel}
       className="money h-14 min-w-0 rounded-[14px] border-0 bg-ink-700 text-end text-xl focus-visible:ring-2 focus-visible:ring-ring/60"
+      autoFocus={autoFocus}
       disabled={disabled}
+      enterKeyHint="done"
       inputMode="decimal"
       pattern="[0-9]*[.,]?[0-9]*"
       type="text"

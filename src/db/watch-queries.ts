@@ -13,14 +13,25 @@
  * and the buy-in ids a correction is made against.
  *
  * So the gate is untouched and this is a different, smaller read: names, totals, the
- * pot, and nothing else. There is no write path here at all, which is what makes
- * holding the room code enough to reach it.
+ * pot, and nothing else. There is no write path here at all.
+ *
+ * ## Who may watch
+ *
+ * Holding the room code is NOT enough: four characters is guessable, and this read
+ * carries names, amounts and the location. A viewer must be seated (or attached to a
+ * seat), or be an accepted friend of the host on a friends-visible table. Every other
+ * case -- no such game, wrong visibility, not a friend -- returns the same null, so the
+ * answer cannot be used to probe which codes are live.
  */
 
 import "server-only";
 
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/db";
+import { areFriends } from "@/db/friend-queries";
+import { getLiveGameVersion } from "@/db/live-queries";
+import { isSeatedInGame } from "@/db/queries";
 import { buyIns, games, players } from "@/db/schema";
 
 export interface WatchSeat {
@@ -40,16 +51,27 @@ export interface WatchGame {
   seats: WatchSeat[];
 }
 
-export async function getWatchGame(code: string): Promise<WatchGame | null> {
+/**
+ * The one entitlement check for watching, shared by the read and its fingerprint so the
+ * two can never disagree about who is allowed in. Null for every refusal alike.
+ */
+async function findWatchableGame(code: string, viewerPersonId: string) {
+  const host = alias(players, "host_seat");
   const [game] = await db
     .select({
       id: games.id,
       name: games.name,
       location: games.location,
       status: games.status,
+      visibility: games.visibility,
+      hostPersonId: host.personId,
       createdAt: games.createdAt,
     })
     .from(games)
+    .leftJoin(
+      host,
+      and(eq(host.gameId, games.id), eq(host.isHost, true), isNull(host.deletedAt)),
+    )
     .where(eq(games.code, code))
     .orderBy(desc(games.createdAt))
     .limit(1);
@@ -57,6 +79,35 @@ export async function getWatchGame(code: string): Promise<WatchGame | null> {
   // A finished night is read from history, which already exists and says more. This
   // view is only for a table that is still happening.
   if (game.status === "closed" || game.status === "cancelled") return null;
+
+  if (!(await isSeatedInGame(game.id, viewerPersonId))) {
+    const friendOfHost =
+      game.visibility === "friends" &&
+      game.hostPersonId !== null &&
+      (await areFriends(viewerPersonId, game.hostPersonId));
+    if (!friendOfHost) return null;
+  }
+  return game;
+}
+
+/**
+ * "Has anything moved?" for a watcher: the live screen's fingerprint, behind the watch
+ * entitlement instead of the seat check, so a friend who is not seated can use it.
+ */
+export async function getWatchVersion(
+  code: string,
+  viewerPersonId: string,
+): Promise<string | null> {
+  const game = await findWatchableGame(code, viewerPersonId);
+  return game ? getLiveGameVersion(game.id) : null;
+}
+
+export async function getWatchGame(
+  code: string,
+  viewerPersonId: string,
+): Promise<WatchGame | null> {
+  const game = await findWatchableGame(code, viewerPersonId);
+  if (!game) return null;
 
   const rows = await db
     .select({

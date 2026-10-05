@@ -23,7 +23,7 @@ export function LiveFeed({ items, showTitle = true }: { items: readonly LiveFeed
     >
       {showTitle && <h2 id="feed-heading" className="section-label">מה קרה בשולחן</h2>}
       {items.length === 0 ? (
-        <p className="empty-slot t-body rounded-[18px] p-4 text-[var(--text-2)]">עוד לא נוספו כניסות או ריבאיים</p>
+        <p className="empty-slot t-body rounded-[18px] p-4 text-[var(--text-2)]">עוד לא נוספו כניסות או ריביי</p>
       ) : (
         <ul className="flex flex-col gap-1">
           {items.slice(0, 6).map((item) => (

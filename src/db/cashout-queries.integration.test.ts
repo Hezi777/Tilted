@@ -316,3 +316,66 @@ describe.skipIf(!hasIntegrationDb)("attachSeatMember/detachSeatMember status gua
     expect(rows).toHaveLength(1);
   });
 });
+
+describe.skipIf(!hasIntegrationDb)("getCashoutVersion (integration)", () => {
+  let db: typeof import("@/db/cashout-queries");
+  let game: SeededGame;
+
+  beforeAll(async () => {
+    db = await import("@/db/cashout-queries");
+  });
+
+  beforeEach(async () => {
+    game = await seedActiveGame(10_000);
+    await db.beginSettling(game.gameId, game.host.personId);
+  });
+
+  it("is stable while nothing changes", async () => {
+    const first = await db.getCashoutVersion(game.gameId);
+    const second = await db.getCashoutVersion(game.gameId);
+    expect(first).not.toBeNull();
+    expect(second).toBe(first);
+  });
+
+  it("moves when a seat's amount is saved, and again when it is finished", async () => {
+    const before = await db.getCashoutVersion(game.gameId);
+    await db.saveCashout(game.gameId, game.host.personId, game.guest.playerId, { amount: 8_000 }, false, false);
+    const draft = await db.getCashoutVersion(game.gameId);
+    expect(draft).not.toBe(before);
+
+    await db.saveCashout(game.gameId, game.host.personId, game.guest.playerId, { amount: 8_000 }, false, true);
+    const done = await db.getCashoutVersion(game.gameId);
+    expect(done).not.toBe(draft);
+  });
+
+  it("tells two seats swapping amounts apart from no change at all", async () => {
+    await db.saveCashout(game.gameId, game.host.personId, game.host.playerId, { amount: 12_000 }, false, true);
+    await db.saveCashout(game.gameId, game.host.personId, game.guest.playerId, { amount: 8_000 }, false, true);
+    const before = await db.getCashoutVersion(game.gameId);
+
+    await db.saveCashout(game.gameId, game.host.personId, game.host.playerId, { amount: 8_000 }, false, true);
+    await db.saveCashout(game.gameId, game.host.personId, game.guest.playerId, { amount: 12_000 }, false, true);
+
+    // Same sum, same count: a fingerprint of totals would not have noticed.
+    expect(await db.getCashoutVersion(game.gameId)).not.toBe(before);
+  });
+
+  it("drops a removed seat's cash-out from the fingerprint, as it leaves the screen", async () => {
+    await db.saveCashout(game.gameId, game.host.personId, game.guest.playerId, { amount: 8_000 }, false, true);
+    const before = await db.getCashoutVersion(game.gameId);
+
+    const { db: client } = await import("@/db");
+    const { players } = await import("@/db/schema");
+    const { eq } = await import("drizzle-orm");
+    await client
+      .update(players)
+      .set({ deletedAt: new Date() })
+      .where(eq(players.id, game.guest.playerId));
+
+    expect(await db.getCashoutVersion(game.gameId)).not.toBe(before);
+  });
+
+  it("is null for a game that does not exist", async () => {
+    expect(await db.getCashoutVersion(randomUUID())).toBeNull();
+  });
+});

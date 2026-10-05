@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { href: "/", label: "בית", icon: ClubIcon },
   { href: "/history", label: "היסטוריה", icon: HistoryIcon },
-  { href: "/group", label: "החבורה", icon: UsersIcon },
+  { href: "/group", label: "חברים", icon: UsersIcon },
   { href: "/profile", label: "פרופיל", icon: UserRoundIcon },
 ] as const;
 

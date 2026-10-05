@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftIcon, CrownIcon, Trash2Icon } from "@/components/icons";
+import { CrownIcon, Trash2Icon } from "@/components/icons";
 import { toast } from "sonner";
 import type { HistoryState } from "@/db/history-queries";
+import type { SettlementViewer } from "@/db/settlement-queries";
 import type { MemorableHandRecord } from "@/db/music-hand-queries";
 import { apiFetch, ApiError, type GameOwnershipInfo } from "@/lib/api";
 import { useIdentity } from "@/lib/identity";
@@ -12,6 +13,14 @@ import { AppHeader } from "@/components/AppHeader";
 import { ChipAvatar } from "@/components/ChipAvatar";
 import { MemorableHandCard } from "@/components/HandRecorder";
 import { Money } from "@/components/Money";
+import { Podium } from "@/components/Podium";
+import {
+  AllTransfersCard,
+  PersonalSettlementCard,
+  ShareBar,
+  useSettlementTransfers,
+  useSummaryShare,
+} from "@/components/SettlementShared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -36,7 +45,7 @@ function time(value: string): string {
 export default function HistoryScreen({ gameId }: { gameId: string }) {
   const router = useRouter();
   const identity = useIdentity();
-  const [state, setState] = useState<HistoryState | null>(null);
+  const [state, setState] = useState<(HistoryState & Partial<SettlementViewer>) | null>(null);
   const [ownership, setOwnership] = useState<GameOwnershipInfo | null>(null);
   const [hands, setHands] = useState<MemorableHandRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +56,11 @@ export default function HistoryScreen({ gameId }: { gameId: string }) {
     () => state?.players.find((player) => player.outcome === "winner"),
     [state],
   );
+  // A closed night is the same actionable view as the one right after closing: the
+  // viewer's own line, who pays whom with its paid state, and sharing. Only the
+  // celebration is left out.
+  const { records, togglePaid } = useSettlementTransfers(gameId);
+  const share = useSummaryShare(state);
   const playersById = useMemo(
     () => new Map(state?.players.map((player) => [player.id, player]) ?? []),
     [state],
@@ -54,7 +68,7 @@ export default function HistoryScreen({ gameId }: { gameId: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    apiFetch<HistoryState>(`/api/game/${gameId}/history`)
+    apiFetch<HistoryState & Partial<SettlementViewer>>(`/api/game/${gameId}/history`)
       .then((next) => { if (!cancelled) setState(next); })
       .catch((reason: unknown) => { if (!cancelled) setError(reason instanceof ApiError ? reason.message : "טעינת ההיסטוריה נכשלה"); });
     return () => { cancelled = true; };
@@ -141,6 +155,10 @@ export default function HistoryScreen({ gameId }: { gameId: string }) {
           </div>
         )}
         {state && <>
+          <PersonalSettlementCard state={state} records={records} onTogglePaid={togglePaid} />
+          <Podium players={state.players} animated={false} />
+          <AllTransfersCard state={state} records={records} onTogglePaid={togglePaid} />
+          <ShareBar share={share} />
           <Card className="felt-panel text-felt-foreground">
             <CardContent className="flex items-center justify-between gap-3">
               <div><p className="text-sm text-felt-foreground-muted">הקופה</p><Money value={state.pot} className="mt-1 text-4xl font-semibold" /></div>
@@ -171,21 +189,6 @@ export default function HistoryScreen({ gameId }: { gameId: string }) {
               ))}
             </CardContent>
           </Card>
-          {state.transfers.length > 0 && (
-            <Card>
-              <CardHeader><CardTitle>מי העביר למי</CardTitle></CardHeader>
-              <CardContent className="flex flex-col">
-                {state.transfers.map((transfer) => (
-                  <div key={`${transfer.fromPlayerId}-${transfer.toPlayerId}`} className="flex min-h-14 items-center gap-2 py-2">
-                    <span>{transfer.fromName}</span>
-                    <span className="flex flex-1 items-center gap-1 text-violet-300"><span className="h-px flex-1 bg-current" /><ArrowLeftIcon className="size-4" /></span>
-                    <span>{transfer.toName}</span>
-                    <Money value={transfer.amount} className="ms-auto font-bold" />
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
           {hands === null ? (
             <Skeleton className="h-40 w-full" />
           ) : hands.length > 0 ? (
@@ -195,10 +198,10 @@ export default function HistoryScreen({ gameId }: { gameId: string }) {
             </section>
           ) : null}
           <Card>
-            <CardHeader><CardTitle>מהלך הריבאיים</CardTitle></CardHeader>
+            <CardHeader><CardTitle>מהלך הריביי</CardTitle></CardHeader>
             <CardContent>
               {state.timeline.length === 0
-                ? <p className="text-sm text-muted-foreground">לא היו ריבאיים</p>
+                ? <p className="text-sm text-muted-foreground">לא היו ריביי</p>
                 : <ul className="flex flex-col">
                     {state.timeline.map((item) => {
                       const player = playersById.get(item.playerId);

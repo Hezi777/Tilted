@@ -7,7 +7,7 @@
  * seated at, which they have no way to find without the room code.
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { BellIcon } from "@/components/icons";
@@ -19,27 +19,90 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from "@/components/ui/drawer";
+import { useViewer } from "@/components/ViewerProvider";
 import { apiFetch, ApiError, type PendingInvite } from "@/lib/api";
+
+/**
+ * One list for the whole session, not one request per mount.
+ *
+ * The bell lives in `AppHeader` and on the home masthead, so every navigation mounted a
+ * fresh copy and asked the database again -- on a free plan where awake time is the
+ * meter. Invites are rare and the push channel announces them, so the list is read once
+ * per signed-in Person and again only when the app comes back to the foreground.
+ * Overlapping asks (two bells, one visibility event) share a single request.
+ */
+const store: {
+  viewerId: string | null;
+  invites: PendingInvite[] | null;
+  inflight: Promise<void> | null;
+} = { viewerId: null, invites: null, inflight: null };
+const listeners = new Set<() => void>();
+
+function emit() {
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function loadInvites(viewerId: string): Promise<void> {
+  if (store.inflight) return store.inflight;
+  const request = apiFetch<{ invites: PendingInvite[] }>("/api/invites")
+    .then((data) => {
+      // A different Person signed in while this was in flight: not their list.
+      if (store.viewerId === viewerId) store.invites = data.invites;
+    })
+    .catch(() => {
+      if (store.viewerId === viewerId && store.invites === null) store.invites = [];
+    })
+    .finally(() => {
+      store.inflight = null;
+      emit();
+    });
+  store.inflight = request;
+  return request;
+}
+
+function useInvites(): [PendingInvite[] | null, (update: (previous: PendingInvite[] | null) => PendingInvite[] | null) => void] {
+  const viewer = useViewer();
+  const viewerId = viewer?.id ?? null;
+  const invites = useSyncExternalStore(subscribe, () => store.invites, () => null);
+
+  useEffect(() => {
+    if (viewerId === null) return;
+    if (store.viewerId !== viewerId) {
+      store.viewerId = viewerId;
+      store.invites = null;
+      store.inflight = null;
+      emit();
+    }
+    if (store.invites === null) void loadInvites(viewerId);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadInvites(viewerId);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [viewerId]);
+
+  const update = useCallback(
+    (change: (previous: PendingInvite[] | null) => PendingInvite[] | null) => {
+      store.invites = change(store.invites);
+      emit();
+    },
+    [],
+  );
+  return [invites, update];
+}
 
 export function NotificationsBell() {
   const router = useRouter();
-  const [invites, setInvites] = useState<PendingInvite[] | null>(null);
+  const [invites, setInvites] = useInvites();
   const [open, setOpen] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    apiFetch<{ invites: PendingInvite[] }>("/api/invites")
-      .then((data) => {
-        if (!cancelled) setInvites(data.invites);
-      })
-      .catch(() => {
-        if (!cancelled) setInvites([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const count = invites?.length ?? 0;
 

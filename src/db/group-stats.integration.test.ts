@@ -65,23 +65,7 @@ describe.skipIf(!hasIntegrationDb)("loadGroupStats crew scoping (integration)", 
     expect(memberIds).not.toContain(ghost);
   });
 
-  /**
-   * Retired requirement, deliberately inverted.
-   *
-   * This test used to assert that two viewers' crews could not see each other --
-   * brief item 4, "a player should only see people they have actually played a game
-   * with". The product owner reversed that after seeing it built: in an app for one
-   * group of friends, somebody who has signed up but not yet finished a night with you
-   * is still one of the group, and hiding them was the bug.
-   *
-   * What it asserts now is the pair that matters, because membership and the figures
-   * beside it are deliberately computed over DIFFERENT row filters: every account
-   * holder is a member, while `nightsPlayed` and `lastPlayedAt` still count only
-   * closed nights the viewer shared. Assert one side alone and the dangerous version
-   * of this query passes -- widening the statistics along with the membership returns
-   * a silently wrong night count rather than an error.
-   */
-  it("shows every account holder, but counts only nights the viewer shared", async () => {
+  it("hides disjoint crews while counting only nights the viewer shared", async () => {
     const viewerA = randomUUID();
     const partnerA = randomUUID();
     const viewerB = randomUUID();
@@ -99,16 +83,13 @@ describe.skipIf(!hasIntegrationDb)("loadGroupStats crew scoping (integration)", 
     const statsA = await groupStats.loadGroupStats(viewerA);
     const byId = new Map(statsA.members.map((m) => [m.personId, m]));
 
-    // Membership: unscoped. Everyone with an account is part of the group now,
-    // including people this viewer has never sat at a table with.
     expect(byId.has(partnerA)).toBe(true);
-    expect(byId.has(partnerB)).toBe(true);
-    expect(byId.has(viewerB)).toBe(true);
+    expect(byId.has(partnerB)).toBe(false);
+    expect(byId.has(viewerB)).toBe(false);
 
     // Statistics: still scoped. The night viewer A actually played counts; the night
     // that happened without them does not leak into anybody's figures.
     expect(byId.get(partnerA)?.nightsPlayed).toBe(1);
-    expect(byId.get(partnerB)?.nightsPlayed).toBe(0);
-    expect(byId.get(partnerB)?.lastPlayedAt).toBeNull();
+    expect(statsA.nightsPlayed).toBe(1);
   });
 });

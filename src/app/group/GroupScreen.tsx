@@ -21,6 +21,7 @@ import {
 import { apiFetch, ApiError } from "@/lib/api";
 import type { GroupMember, GroupStats } from "@/db/group-stats";
 import type { HeadToHead } from "@/db/head-to-head";
+import { FriendsSection } from "./FriendsSection";
 
 /** How long ago somebody last played, in the words a person would use. */
 function lastSeen(iso: string | null): string {
@@ -78,7 +79,7 @@ export function GroupScreen() {
 
   return (
     <main className="flex flex-1 flex-col pb-[calc(5.5rem+env(safe-area-inset-bottom))]">
-      <AppHeader title="החבורה" subtitle="איך הולך לשולחן הזה" backHref="/" backLabel="בית" />
+      <AppHeader title="חברים" subtitle="מי יושב איתכם, ואיך הולך לשולחן" backHref="/" backLabel="בית" />
 
       <motion.div
         variants={motionSafe(stagger, reduceMotion)}
@@ -86,6 +87,8 @@ export function GroupScreen() {
         animate="show"
         className="flex flex-col gap-6 px-5"
       >
+        <FriendsSection />
+
         {error && (
           <p role="alert" className="t-body text-destructive">
             {error}

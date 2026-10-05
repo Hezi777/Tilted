@@ -1,5 +1,5 @@
 /**
- * Pure seat-state predicates shared by the live table (`PokerTableArc`), the seat
+ * Pure seat-state predicates shared by the live table (`PokerTableOval`), the seat
  * dialog (`PlayerCard`), and the host's successor picker (`LiveGameScreen`) -- kept
  * here once so a seat reads the same everywhere instead of three separate ternaries
  * drifting apart.

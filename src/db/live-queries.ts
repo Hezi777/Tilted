@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { buyIns, cashOuts, games, people, players, seatMembers } from "@/db/schema";
+import { buyIns, cashOuts, games, joinRequests, people, players, seatMembers } from "@/db/schema";
 import {
   assertCanDeleteBuyIn,
   assertCanInsertBuyIn,
@@ -40,6 +40,13 @@ export interface LivePlayer {
   tableSeat: number | null;
 }
 
+/** Someone standing at the door, waiting for the host to let them in. */
+export interface LiveJoinRequest {
+  personId: string;
+  name: string;
+  avatarKey: string | null;
+}
+
 export interface LiveFeedItem {
   id: string;
   opId: string;
@@ -59,6 +66,8 @@ export interface LiveGame {
   notes?: string | null;
   createdByPersonId?: string | null;
   status: "active" | "settling" | "closed" | "cancelled";
+  /** Whether accepted friends of the host see this table in their lobby and may join. */
+  visibility: "friends" | "private";
   buyIn: number;
   rebuyAmount: number;
   startedAt: string;
@@ -81,6 +90,14 @@ export interface LiveGame {
    * is the same reason `yourBuyIns` exists for your own seat.
    */
   allBuyIns: LiveFeedItem[];
+  /**
+   * Who is knocking -- host only, empty for everyone else.
+   *
+   * Rides the live payload (and the fingerprint) so the host's screen learns about a
+   * knock from the poll it already runs, backing off with it, instead of a second
+   * five-second timer that kept the database awake all night.
+   */
+  joinRequests: LiveJoinRequest[];
   youId: string | null;
   isHost: boolean;
   /**
@@ -197,6 +214,12 @@ export async function getLiveGameVersion(gameId: string): Promise<string | null>
         || '/' || count(deleted_at)::text
         || '/' || coalesce(max(deleted_at)::text, '') AS f
       FROM buy_ins WHERE game_id = ${gameId}::uuid
+    ), j AS (
+      -- Open knocks only. Approval deletes the row and a refusal sets rejected_at, so
+      -- either answer moves the count; a fresh knock moves it up. This is what lets the
+      -- host's door row ride the live poll instead of polling on its own.
+      SELECT count(*)::text || '/' || coalesce(max(created_at)::text, '') AS f
+      FROM join_requests WHERE game_id = ${gameId}::uuid AND rejected_at IS NULL
     ), p AS (
       -- No max(created_at) here: the players table has no created_at column, and
       -- count(*) already moves when a seat is added.
@@ -219,6 +242,9 @@ export async function getLiveGameVersion(gameId: string): Promise<string | null>
     )
     SELECT md5(
       g.status::text
+      -- The host's friends-can-join switch is drawn on this screen, so flipping it on
+      -- one phone has to move the fingerprint for the others.
+      || g.visibility::text
       || coalesce(g.name, '')
       || g.buy_in::text
       || g.rebuy_amount::text
@@ -231,8 +257,9 @@ export async function getLiveGameVersion(gameId: string): Promise<string | null>
       || g.result_entry::text
       || b.f
       || p.f
+      || j.f
     ) AS version
-    FROM ${games} g, b, p
+    FROM ${games} g, b, p, j
     WHERE g.id = ${gameId}::uuid
   `);
   return result.rows[0]?.version ?? null;
@@ -339,7 +366,7 @@ export async function getLiveGame(
   const actor = await resolveSeatActor(gameId, deviceId);
   const youRow = actor ? (playersOut.find((player) => player.id === actor.id) ?? null) : null;
   const viewerIsHost = actor?.isHost ?? false;
-  const [allRows, yourRows, chipSet, yourCashOutRows] = await Promise.all([
+  const [allRows, yourRows, chipSet, yourCashOutRows, doorRows] = await Promise.all([
     viewerIsHost
       ? db
           .select({
@@ -394,6 +421,20 @@ export async function getLiveGame(
           )
           .limit(1)
       : [],
+    // The door, for the host only. A refused knock stays on the table as a record but
+    // is not someone standing there any more.
+    viewerIsHost && game.status === "active"
+      ? db
+          .select({
+            personId: joinRequests.personId,
+            name: people.name,
+            avatarKey: people.avatarKey,
+          })
+          .from(joinRequests)
+          .innerJoin(people, eq(people.id, joinRequests.personId))
+          .where(and(eq(joinRequests.gameId, gameId), isNull(joinRequests.rejectedAt)))
+          .orderBy(asc(joinRequests.createdAt))
+      : [],
   ]);
 
   return {
@@ -401,6 +442,7 @@ export async function getLiveGame(
     code: game.code,
     name: game.name,
     status: game.status,
+    visibility: game.visibility,
     buyIn: game.buyIn,
     rebuyAmount: game.rebuyAmount,
     startedAt: game.createdAt.toISOString(),
@@ -434,6 +476,7 @@ export async function getLiveGame(
       kind: row.kind,
       createdAt: row.createdAt.toISOString(),
     })),
+    joinRequests: doorRows,
     youId: youRow?.id ?? null,
     isHost: viewerIsHost,
     chipSet,
@@ -785,6 +828,10 @@ export async function deleteLivePlayer(
       FROM target
       WHERE p.id = target.id
       RETURNING p.id
+    ), released_members AS (
+      DELETE FROM seat_members sm
+      USING deleted_player p
+      WHERE sm.player_id = p.id AND sm.game_id = ${gameId}::uuid
     )
     SELECT id FROM deleted_player
   `);

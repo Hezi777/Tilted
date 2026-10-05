@@ -141,7 +141,9 @@ Two rules decide everything:
 
 1. **Nothing animates in from nothing.** Content is visible by default and settles into
    position. An 8px rise reads as weight; a fade from zero reads as a page that has not
-   finished loading — which, on a phone at a poker table, is a lie about latency.
+   finished loading — which, on a phone at a poker table, is a lie about latency. The
+   settlement podium is a deliberate exception: its celebration runs alongside the
+   immediately usable result, never in front of it.
 2. **Exponential ease-out**, `cubic-bezier(0.16, 1, 0.3, 1)`. Mirrored as `--ease-out` in
    `globals.css`; the two must not drift.
 
@@ -161,10 +163,12 @@ Framer opening on top of them is the thing not to do.
 
 - Buttons press to 0.97, defined once on the Button primitive in CSS so no screen
   re-implements it.
-- Settlement stages once per game per device, over 2.6s. **Any tap completes it
-  immediately** — which requires driving the staged elements by variant *label*, because
-  Framer only retargets when the target changes, and every element there animates to the
-  same final values either way.
+- `Podium` celebrates the top three positive results once per game per device. Steps
+  rise third, second, first; avatars land, the winner gets a crown, and confetti fires at
+  1.9s. The podium reserves its height from the first frame; personal payments, paid
+  controls and sharing are visible and usable immediately. There is no tap-to-skip gate.
+  Reduced motion and history draw the finished podium without the staged arrival,
+  confetti or crown haptic. If nobody finished ahead, there is no podium.
 - Haptics are reserved for the two moments that commit money: a rebuy, and the settlement
   crown. Navigation and ordinary controls stay silent.
 
@@ -228,3 +232,18 @@ References: [Ynet poker terms](https://www.ynet.co.il/articles/0,7340,L-5754083,
 Generated art is static and committed. **No image API runs in the product.** Files live in
 `public/art/` as `.webp` (plus the PNG app icons); the prompts that produced them are
 recorded in `docs/art-prompts.md`.
+
+### Live table
+
+`PokerTableOval` uses `public/art/table-oval.webp`: a full, top-down portrait oval with
+transparent surroundings, not the former half-circle. The container is measured and the
+table fits whichever dimension runs out first, with space reserved for seats that
+overhang the rail. Seat positions follow join order; the viewer's own seat stays at
+bottom-centre. This is a visual arrangement, not a physical-chair picker.
+
+The app logo, two-line "Tilted / Poker" wordmark, pot artwork and two card-back guides
+per seat are live overlays, not baked into the texture. Card guides are decorative;
+they never reveal a player's hand or write to the ledger. Seats stay clear of one
+another, their guides and the centre lockup. The live screen keeps the own-seat actions
+outside the height-fitted table, so reaching the viewer's player or rebuy needs no page
+scroll.

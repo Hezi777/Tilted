@@ -46,6 +46,7 @@ describe("Google sign-in through the Neon SDK", () => {
 
     await expect(signUpAction({ error: null }, form)).resolves.toEqual({
       error: "כבר קיים חשבון עם האימייל הזה. עברו להתחברות.",
+      accountExists: true,
     });
   });
 

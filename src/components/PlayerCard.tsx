@@ -1,6 +1,6 @@
 "use client";
 
-import { Link2OffIcon, LogOutIcon, MoreVerticalIcon, Trash2Icon, Undo2Icon } from "@/components/icons";
+import { LogOutIcon, MoreVerticalIcon, Trash2Icon, Undo2Icon, UsersIcon } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -17,7 +17,7 @@ export function PlayerCard({
   onCustomRebuy,
   onUndo,
   onDelete,
-  onRelease,
+  onAttach,
   onEarlyExit,
 }: {
   player: LivePlayer;
@@ -27,7 +27,8 @@ export function PlayerCard({
   onCustomRebuy: (player: LivePlayer) => void;
   onUndo: (player: LivePlayer) => void;
   onDelete: (player: LivePlayer) => void;
-  onRelease: (player: LivePlayer) => void;
+  /** Host-only: put a second Person on this seat (two friends playing as one). */
+  onAttach: (player: LivePlayer) => void;
   /** Host-only: freeze this player's result and let the table carry on without them. */
   onEarlyExit: (player: LivePlayer) => void;
 }) {
@@ -73,7 +74,7 @@ export function PlayerCard({
                     here meant that on the ordinary night -- one phone, the host's -- five
                     of six players' rebuys could not be entered at all. */}
                 {canWrite && <DropdownMenuItem onSelect={() => onCustomRebuy(player)}>ריביי בסכום אחר</DropdownMenuItem>}
-                {canWrite && <DropdownMenuItem onSelect={() => onUndo(player)}><Undo2Icon /> תיקון ריביים</DropdownMenuItem>}
+                {canWrite && <DropdownMenuItem onSelect={() => onUndo(player)}><Undo2Icon /> תיקון ריביי</DropdownMenuItem>}
                 {/* Spec edge case 11.2: someone leaves early and the table plays on.
                     They are usually the one person without the app open -- that is why
                     they are leaving -- so the host counts their stack for them, which
@@ -83,8 +84,13 @@ export function PlayerCard({
                     <LogOutIcon /> יציאה מוקדמת
                   </DropdownMenuItem>
                 )}
-                {canManage && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={() => onDelete(player)}><Trash2Icon /> מחיקת שחקן</DropdownMenuItem></>}
-                {canManage && player.isHost === false && !player.isWaiting && <DropdownMenuItem onSelect={() => onRelease(player)}><Link2OffIcon /> שחרור מכשיר</DropdownMenuItem>}
+                {canManage && (
+                  <DropdownMenuItem onSelect={() => onAttach(player)}>
+                    <UsersIcon /> צירוף שותף למקום
+                  </DropdownMenuItem>
+                )}
+                {/* The host's own seat is the one the server refuses to remove (`host_cannot_remove_self`). */}
+                {canManage && !player.isHost && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={() => onDelete(player)}><Trash2Icon /> מחיקת שחקן</DropdownMenuItem></>}
               </DropdownMenuContent>
             </DropdownMenu>
           )}

@@ -128,6 +128,7 @@ export function useLiveGame(gameId: string) {
   const [game, setGame] = useState<LiveGame | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [accessDenied, setAccessDenied] = useState(false);
   const pendingRef = useRef<PendingRebuy[]>([]);
   const controllerRef = useRef<AbortController | null>(null);
   const createPromisesRef = useRef(new Map<string, Promise<unknown>>());
@@ -196,8 +197,16 @@ export function useLiveGame(gameId: string) {
         return merged.game;
       });
       setError(null);
+      setAccessDenied(false);
     } catch (reason) {
       if (controller.signal.aborted) return;
+      const denied = reason instanceof ApiError && reason.status === 403;
+      setAccessDenied(denied);
+      if (denied) {
+        setGame(null);
+        pendingRef.current = [];
+        versionRef.current = null;
+      }
       setError(reason instanceof ApiError ? reason.message : "שגיאה בטעינת המשחק");
     } finally {
       setLoading(false);
@@ -359,5 +368,5 @@ export function useLiveGame(gameId: string) {
     toast.success("הריביי עודכן");
   }, [addRebuy, undo]);
 
-  return { game, loading, error, addRebuy, undo, editRebuy, refresh: poll };
+  return { game, loading, error, accessDenied, addRebuy, undo, editRebuy, refresh: poll };
 }

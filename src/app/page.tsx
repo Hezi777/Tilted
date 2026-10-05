@@ -3,22 +3,23 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { UsersIcon } from "@/components/icons";
+import { PlusIcon, UsersIcon } from "@/components/icons";
 import { motion, useReducedMotion } from "framer-motion";
 import { motionSafe, rise, stagger } from "@/lib/motion";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Money } from "@/components/Money";
 import { NotificationsBell } from "@/components/NotificationsBell";
 import { useIdentity } from "@/lib/identity";
 import { ChipAvatar } from "@/components/ChipAvatar";
-import { StreakBadge } from "@/components/StreakBadge";
-import type { HomeStreak } from "@/db/streak-queries";
+import { LobbySection } from "@/app/LobbySection";
 import { apiFetch, ApiError, type GameSummary } from "@/lib/api";
+
+/** Faces shown on the open-table card before the rest collapse into "+N". */
+const FACES_SHOWN = 6;
 
 export default function Home() {
   const router = useRouter();
@@ -29,9 +30,6 @@ export default function Home() {
   const [cancelTarget, setCancelTarget] = useState<GameSummary | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
-  // Spec 5.7 asks for streaks in three places; only the live seats ever had them, so a
-  // run that was still alive between nights was invisible until the next game started.
-  const [streaks, setStreaks] = useState<HomeStreak[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,31 +63,15 @@ export default function Home() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    apiFetch<{ streaks: HomeStreak[] }>("/api/streaks?view=home")
-      .then((data) => {
-        if (!cancelled) setStreaks(data.streaks.filter((row) => row.streak >= 2));
-      })
-      // A missing strip is not worth an error state on the landing screen.
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
   // A settling game is not over -- the host started closing it, but every seat still
   // has its own result to enter, so home has to keep leading back in rather than
   // dropping it once the table itself has moved on.
   const activeGame =
     games?.find((game) => game.status === "active" || game.status === "settling") ?? null;
   const closedGames = games?.filter((game) => game.status === "closed") ?? [];
-  // The most recent night is the one worth replaying: it is the roster the group
-  // currently has, not the one it had a season ago.
-  const lastClosedGame = closedGames[0] ?? null;
 
   async function cancelGame() {
-    if (!cancelTarget) return;
+    if (!cancelTarget?.isHost) return;
     setCancelling(true);
     try {
       await apiFetch(`/api/game/${cancelTarget.id}/cancel`, {
@@ -110,202 +92,174 @@ export default function Home() {
     }
   }
 
+  const settling = activeGame?.status === "settling";
+  const faces = activeGame?.seats.slice(0, FACES_SHOWN) ?? [];
+  const hiddenFaces = activeGame ? Math.max(0, activeGame.seats.length - FACES_SHOWN) : 0;
+
   return (
     <main className="relative flex min-h-[100dvh] flex-1 flex-col">
-      {/* The masthead is type, not a photograph of a neon sign. A wide soft glow
-          sits behind the wordmark the way the reference lights its pot. */}
-      <header className="relative shrink-0 px-5 pt-[calc(1rem+env(safe-area-inset-top))] pb-8">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-x-0 top-0 h-64 focal-glow"
-        />
-        <div className="relative flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            {/* The mark and the wordmark share a row; the tagline is a block beneath
-                them. Keeping all three in one flex row made the paragraph a third
-                flex item and crushed it into a one-word-per-line ribbon. */}
-            <div className="flex items-center gap-3">
-              {/* Vector, so it scales with the type rather than against it, and already
-                  drawn in --light with an --ink-950 clock face -- no tinting needed. */}
-              <Image
-                src="/art/logo.svg"
-                alt=""
-                width={40}
-                height={96}
-                priority
-                className="h-[3.25rem] w-auto shrink-0"
-              />
-              <h1 className="t-display leading-[0.92]">
-                TILTED
-                <span className="block text-[var(--text-2)]">POKER</span>
-              </h1>
-            </div>
-            <p className="mt-3 max-w-[28ch] text-sm leading-relaxed text-[var(--text-1)]">
-              הכניסות, הריביים והחשבון מסתדרים בזמן שהמשחק ממשיך.
-            </p>
-          </div>
-          {viewer && (
-            <div className="flex shrink-0 items-center gap-1">
-              <NotificationsBell />
-              <Link
-                href="/profile"
-                aria-label={`הפרופיל של ${viewer.name}`}
-                className="shrink-0 rounded-full transition-transform duration-[var(--dur-micro)] ease-[var(--ease-out)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95"
-              >
-                <ChipAvatar
-                  avatarKey={viewer.avatarKey}
-                  personId={viewer.id}
-                  name={viewer.name}
-                  className="size-11"
-                />
-              </Link>
-            </div>
-          )}
+      {/* Just the mark and the bell. The old masthead was a poster and a tagline, and
+          it pushed the one thing this screen is for -- the table -- below the fold. */}
+      <header className="flex shrink-0 items-center justify-between gap-3 px-5 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <Image
+            src="/art/logo.svg"
+            alt=""
+            width={40}
+            height={96}
+            priority
+            className="h-9 w-auto shrink-0"
+          />
+          <h1 dir="ltr" className="t-title font-extrabold uppercase tracking-[0.04em]">Tilted</h1>
         </div>
+        {viewer && (
+          <div className="flex shrink-0 items-center gap-1">
+            <NotificationsBell />
+            <Link
+              href="/profile"
+              aria-label={`הפרופיל של ${viewer.name}`}
+              className="shrink-0 rounded-full transition-transform duration-[var(--dur-micro)] ease-[var(--ease-out)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:scale-95"
+            >
+              <ChipAvatar
+                avatarKey={viewer.avatarKey}
+                personId={viewer.id}
+                name={viewer.name}
+                className="size-11"
+              />
+            </Link>
+          </div>
+        )}
       </header>
 
       <motion.div
         variants={motionSafe(stagger, reduceMotion)}
         initial="hidden"
         animate="show"
-        className="flex min-h-0 flex-1 flex-col gap-6 px-5 pb-[calc(5.5rem+env(safe-area-inset-bottom))]"
+        className="flex min-h-0 flex-1 flex-col gap-5 px-5 pb-[calc(11.5rem+env(safe-area-inset-bottom))]"
       >
-        <motion.div variants={motionSafe(rise, reduceMotion)} className="flex flex-col gap-2.5">
-          <Button asChild size="lg" className="w-full">
-            <Link href="/game/new">פותחים שולחן</Link>
-          </Button>
-          <Button asChild size="lg" variant="secondary" className="w-full">
-            <Link href="/join">מצטרפים למשחק</Link>
-          </Button>
-          {/* This group plays the same people most weeks, so the roster step is the
-              one nobody needs to repeat. Offered only when there is no table open --
-              beside "חזרה לשולחן" it would read as a second way into tonight rather
-              than a way to start another one. It pre-fills; it does not commit. */}
-          {activeGame === null && lastClosedGame && (
-            <Button asChild variant="ghost" className="w-full text-[var(--text-1)]">
-              <Link href={`/game/new?from=${lastClosedGame.id}`}>אותה חבורה, ערב חדש</Link>
-            </Button>
-          )}
-        </motion.div>
+        {games === null && !error && (
+          <Skeleton className="h-40 w-full shrink-0 rounded-[20px]" />
+        )}
+
+        {error && (
+          <div className="flex flex-col items-start gap-3 rounded-[20px] bg-ink-800 px-4 py-4">
+            <p className="text-sm text-destructive">{error}</p>
+            <Button type="button" size="sm" variant="secondary" onClick={() => { setError(null); setRetryCount((count) => count + 1); }}>נסה שוב</Button>
+          </div>
+        )}
 
         {activeGame && (
-          <motion.section variants={motionSafe(rise, reduceMotion)} aria-labelledby="active-game-title">
-            <h2 id="active-game-title" className="section-label mb-2.5">שולחן פתוח</h2>
-            <Card className="surface-raised rounded-[20px]">
-              <CardContent className="flex items-center justify-between gap-4 py-4">
-                <div className="min-w-0">
-                  <p className="truncate text-base font-bold">{activeGame.name ?? "משחק פעיל"}</p>
-                  <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <span className="size-2 rounded-full bg-[var(--green-400)]" />
-                    {activeGame.status === "settling" ? "סוגרים חשבון" : "שולחן פתוח"}
-                    <span className="inline-flex items-center gap-1"><UsersIcon className="size-3.5" />{activeGame.playerCount}</span>
-                  </p>
-                </div>
-                {/* Both were 40px, 4px apart, with the irreversible one directly under
-                    the happy path. They are on the 48px floor now and separated. */}
-                <div className="flex shrink-0 flex-col gap-2">
-                  <Button asChild>
-                    <Link href={activeGame.status === "settling" ? `/game/${activeGame.id}/cashout` : `/game/${activeGame.id}`}>
-                      {activeGame.status === "settling" ? "לספירת הקופה" : "חזרה לשולחן"}
-                    </Link>
-                  </Button>
-                  {activeGame.status === "active" && (
-                    <Button type="button" variant="ghost" className="text-[var(--text-2)]" onClick={() => setCancelTarget(activeGame)}>ביטול משחק</Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+          <motion.section
+            variants={motionSafe(rise, reduceMotion)}
+            aria-labelledby="active-game-title"
+            className="flex flex-col gap-3 rounded-[20px] bg-violet-900/45 p-4 ring-1 ring-violet-500/25"
+          >
+            <span className="inline-flex w-fit items-center gap-1.5 rounded-full bg-violet-900/70 px-2.5 py-0.5 text-xs font-bold text-violet-300">
+              <span
+                aria-hidden="true"
+                className="size-2 rounded-full bg-violet-300 shadow-[0_0_8px_var(--violet-500)] motion-safe:animate-pulse"
+              />
+              {settling ? "סוגרים חשבון" : "חי עכשיו"}
+            </span>
+            <h2 id="active-game-title" className="t-title truncate">{activeGame.name ?? "משחק פעיל"}</h2>
+            <div className="flex items-center gap-3">
+              {/* Overlap by a margin on the inline-start side, so the stack grows the
+                  same way the page reads in RTL. */}
+              <div className="flex shrink-0 items-center [&>*:not(:first-child)]:-ms-2">
+                {faces.map((seat, index) => (
+                  <ChipAvatar
+                    key={`${seat.personId ?? seat.name}-${index}`}
+                    avatarKey={seat.avatarKey}
+                    personId={seat.personId}
+                    name={seat.name}
+                    className="size-9"
+                  />
+                ))}
+                {hiddenFaces > 0 && (
+                  <span dir="ltr" className="relative inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-ink-700 text-xs font-bold text-foreground">
+                    +{hiddenFaces}
+                  </span>
+                )}
+              </div>
+              <p className="t-caption min-w-0 text-[var(--text-1)]">
+                {activeGame.playerCount} שחקנים · קופה <Money value={activeGame.pot} className="font-bold text-foreground" />
+              </p>
+            </div>
+            <Button asChild size="lg" className="w-full">
+              <Link href={settling ? `/game/${activeGame.id}/cashout` : `/game/${activeGame.id}`}>
+                {settling ? "לספירת הקופה" : "חזרה לשולחן"}
+              </Link>
+            </Button>
+            {activeGame.status === "active" && activeGame.isHost && (
+              <Button type="button" variant="ghost" size="sm" className="w-full text-[var(--text-1)]" onClick={() => setCancelTarget(activeGame)}>
+                ביטול משחק
+              </Button>
+            )}
           </motion.section>
         )}
 
-        {streaks.length > 0 && (
-          /* Ambient, not a leaderboard: only live runs of two or more, and a streak
-             always resets, so nobody carries a permanent label. This is the line the
-             spec calls the point of the whole feature -- seeing it before you sit down
-             against the person who is on one. */
-          <motion.section variants={motionSafe(rise, reduceMotion)} aria-labelledby="streaks-title">
-            <h2 id="streaks-title" className="section-label mb-2.5">על רצף</h2>
-            <ul className="flex flex-wrap gap-2">
-              {streaks.map((row) => (
-                <li
-                  key={row.personId}
-                  className="surface-card flex items-center gap-2 rounded-full ps-3 pe-2 py-1.5"
-                >
-                  <span className="t-caption font-bold">{row.nickname ?? row.name}</span>
-                  <StreakBadge streak={row.streak} />
-                </li>
-              ))}
-            </ul>
-          </motion.section>
-        )}
+        <motion.div variants={motionSafe(rise, reduceMotion)}>
+          <LobbySection />
+        </motion.div>
 
-        <motion.section variants={motionSafe(rise, reduceMotion)} className="flex min-h-0 flex-1 flex-col" aria-labelledby="history-title">
-          <div className="mb-2.5 flex items-center justify-between gap-3">
-            <h2 id="history-title" className="section-label">ערבים קודמים</h2>
-            {closedGames.length > 0 && (
+        {closedGames.length > 0 && (
+          /* Kept, but a line each: the night before is worth one glance, not a section.
+             The full list is a tap away on the history tab. */
+          <motion.section variants={motionSafe(rise, reduceMotion)} aria-labelledby="history-title">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <h2 id="history-title" className="section-label">ערבים קודמים</h2>
               <Link
                 href="/history"
                 className="t-caption font-medium text-[var(--text-1)] hover:text-foreground"
               >
                 כל {closedGames.length} הערבים
               </Link>
-            )}
-          </div>
-
-          {games === null && !error && (
-            <div className="flex flex-col gap-2">
-              <Skeleton className="h-20 w-full rounded-2xl" />
-              <Skeleton className="h-20 w-full rounded-2xl" />
             </div>
-          )}
-
-          {error && (
-            <div className="flex flex-col items-start gap-3 rounded-[20px] bg-ink-800 px-4 py-4">
-              <p className="text-sm text-destructive">{error}</p>
-              <Button type="button" size="sm" variant="secondary" onClick={() => { setError(null); setRetryCount((count) => count + 1); }}>נסה שוב</Button>
-            </div>
-          )}
-
-          {games !== null && !error && closedGames.length === 0 && (
-            // An empty seat, drawn the way the reference draws a card that has not
-            // come out yet -- rather than a 240 KB illustration of a sad chip.
-            <motion.div
-              variants={motionSafe(rise, reduceMotion)}
-              initial="hidden"
-              animate="show"
-              className="empty-slot flex flex-1 flex-col items-center justify-center gap-3 rounded-[20px] px-6 py-10 text-center"
-            >
-              <Image src="/art/states/empty.webp" alt="" width={96} height={96} className="size-24 object-contain" />
-              <p className="t-title">השולחן הראשון מחכה לכם</p>
-              <p className="t-caption max-w-[30ch] leading-relaxed text-[var(--text-2)]">פותחים משחק, בוחרים מי הגיע, ומכאן הקופה מסתדרת לבד.</p>
-            </motion.div>
-          )}
-
-          {closedGames.length > 0 && (
-            <motion.ul
-              variants={motionSafe(stagger, reduceMotion)}
-              initial="hidden"
-              animate="show"
-              className="row-list"
-            >
-              {closedGames.slice(0, 3).map((game) => (
-                <motion.li key={game.id} variants={motionSafe(rise, reduceMotion)}>
-                  <Link href={`/history/${game.id}`} className="surface-card flex min-h-18 items-center justify-between gap-3 rounded-[18px] px-4 py-3 transition-colors duration-[var(--dur-base)] ease-[var(--ease-out)] hover:bg-ink-700">
-                    <span className="min-w-0">
-                      <span className="block truncate font-semibold">{game.name ?? "משחק"}</span>
-                      <span className="t-caption ink-3 mt-1 flex items-center gap-3">
-                        <span>{new Date(game.createdAt).toLocaleDateString("he-IL")}</span>
-                        <span className="inline-flex items-center gap-1"><UsersIcon aria-hidden="true" className="size-3.5" />{game.playerCount}</span>
-                      </span>
+            <ul className="row-list">
+              {closedGames.slice(0, 3).map((game, index) => (
+                <li key={game.id}>
+                  <Link
+                    href={`/history/${game.id}`}
+                    className="surface-card flex min-h-12 items-center justify-between gap-3 rounded-[14px] px-4 py-2 transition-colors duration-[var(--dur-base)] ease-[var(--ease-out)] hover:bg-ink-700"
+                  >
+                    <span className="flex min-w-0 items-baseline gap-2">
+                      <span className="truncate text-sm font-semibold">{game.name ?? "משחק"}</span>
+                      <span className="t-caption ink-3 shrink-0">{new Date(game.createdAt).toLocaleDateString("he-IL")}</span>
                     </span>
-                    <Money value={game.pot} className="font-semibold" />
+                    <span className="flex shrink-0 items-center gap-3">
+                      <span className="t-caption ink-3 inline-flex items-center gap-1"><UsersIcon aria-hidden="true" className="size-3.5" />{game.playerCount}</span>
+                      <Money value={game.pot} className="text-sm font-semibold" />
+                    </span>
                   </Link>
-                </motion.li>
+                  {activeGame === null && index === 0 && (
+                    <Button asChild variant="ghost" size="sm" className="min-h-11 w-full text-[var(--text-1)]">
+                      <Link href={`/game/new?from=${game.id}`}>אותה חבורה, ערב חדש</Link>
+                    </Button>
+                  )}
+                </li>
               ))}
-            </motion.ul>
-          )}
-        </motion.section>
+            </ul>
+          </motion.section>
+        )}
+
       </motion.div>
+
+      {/* The one thing to do from here, in the same primary pill as the create screen.
+          Pinned above the tab bar like the tab bar itself (fixed, because the app shell
+          clips overflow and so is the scroll container sticky would stick to), so it is
+          on screen however long the lists get. A code is the fallback for somebody who
+          is not a friend yet, so it is a quiet link under it. */}
+      <div className="fixed inset-x-0 bottom-[calc(4rem+env(safe-area-inset-bottom))] z-20 mx-auto flex w-full max-w-[450px] flex-col gap-0.5 bg-gradient-to-t from-background from-75% to-transparent px-5 pt-5">
+        <Button asChild size="lg" className="w-full">
+          <Link href="/game/new">
+            <PlusIcon aria-hidden="true" strokeWidth={2.25} />
+            פתחו שולחן
+          </Link>
+        </Button>
+        <Button asChild variant="ghost" size="sm" className="w-full text-[var(--text-1)]">
+          <Link href="/join">יש לכם קוד?</Link>
+        </Button>
+      </div>
 
       <Dialog open={cancelTarget !== null} onOpenChange={(open) => !open && setCancelTarget(null)}>
         <DialogContent>

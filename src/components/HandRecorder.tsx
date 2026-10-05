@@ -10,6 +10,7 @@ import type { LivePlayer } from "@/db/live-queries";
 import type { MemorableHandRecord } from "@/db/music-hand-queries";
 import { apiFetch, ApiError } from "@/lib/api";
 import { agorot, shekelsToAgorot, sumAgorot } from "@/lib/money";
+import { handDeltaAgorot, inferWinnerId, updateHandPlayerDraft, type PlayerDraft } from "@/lib/hand-draft";
 import { parsePlayingCards, serializePlayingCards, type PlayingCardCode } from "@/lib/cards";
 import { ChipAvatar } from "@/components/ChipAvatar";
 import { CardPicker, PlayingCardRow } from "@/components/CardPicker";
@@ -108,15 +109,9 @@ export function MemorableHandCard({
   );
 }
 
-interface PlayerDraft {
-  included: boolean;
-  holeCards: PlayingCardCode[];
-  delta: string;
-}
-
 function initialDraft(players: LivePlayer[]): Record<string, PlayerDraft> {
   return Object.fromEntries(
-    players.map((player) => [player.id, { included: false, holeCards: [], delta: "" }]),
+    players.map((player) => [player.id, updateHandPlayerDraft(undefined, {})]),
   );
 }
 
@@ -147,6 +142,9 @@ export function HandRecorder({
     () => players.filter((player) => draft[player.id]?.included),
     [draft, players],
   );
+  const winnerId = includedPlayers.some((player) => player.id === winnerPlayerId)
+    ? winnerPlayerId
+    : inferWinnerId(includedPlayers.map((player) => ({ id: player.id, result: draft[player.id].result })));
   const selectedCards = useMemo(
     () => new Set<PlayingCardCode>([
       ...flop,
@@ -184,7 +182,7 @@ export function HandRecorder({
   function updatePlayer(playerId: string, change: Partial<PlayerDraft>) {
     setDraft((current) => ({
       ...current,
-      [playerId]: { ...current[playerId], ...change },
+      [playerId]: updateHandPlayerDraft(current[playerId], change),
     }));
   }
 
@@ -204,16 +202,20 @@ export function HandRecorder({
     try {
       if (!title.trim()) throw new Error("תנו ליד שם קצר");
       if (includedPlayers.length < 2) throw new Error("בחרו לפחות שני שחקנים");
-      if (!winnerPlayerId) throw new Error("בחרו מי לקח את היד");
-      const participantInput = includedPlayers.map((player) => ({
-        playerId: player.id,
-        holeCards: serializePlayingCards(draft[player.id].holeCards),
-        delta: shekelsToAgorot(Number(draft[player.id].delta)),
-      }));
+      if (!winnerId) throw new Error("בחרו מי לקח את היד");
+      const participantInput = includedPlayers.map((player) => {
+        const delta = handDeltaAgorot(draft[player.id].result, draft[player.id].delta);
+        if (delta === null) throw new Error(`הכניסו סכום תקין ל${player.name}`);
+        return {
+          playerId: player.id,
+          holeCards: serializePlayingCards(draft[player.id].holeCards),
+          delta,
+        };
+      });
       if (sumAgorot(participantInput.map((player) => agorot(player.delta))) !== 0) {
         throw new Error("הרווחים וההפסדים ביד צריכים להתאזן לאפס");
       }
-      const winner = participantInput.find((player) => player.playerId === winnerPlayerId);
+      const winner = participantInput.find((player) => player.playerId === winnerId);
       if (!winner || winner.delta <= 0) throw new Error("התוצאה של הזוכה צריכה להיות חיובית");
       const potAmount = pot.trim() ? shekelsToAgorot(Number(pot)) : null;
       if (potAmount !== null && potAmount < 0) throw new Error("הקופה לא יכולה להיות שלילית");
@@ -230,7 +232,7 @@ export function HandRecorder({
             river: serializePlayingCards(river),
           },
           potAmount,
-          winnerPlayerId,
+          winnerPlayerId: winnerId,
           players: participantInput,
         }),
       });
@@ -268,7 +270,7 @@ export function HandRecorder({
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="hand-title">שם היד</Label>
-              <Input id="hand-title" className="h-12" maxLength={100} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="הריבר ששינה הכול" autoFocus />
+              <Input id="hand-title" className="h-12" maxLength={100} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="הריבר ששינה הכול" />
             </div>
             <div className="flex flex-col gap-2">
               <Label>קלפי הקהילה</Label>
@@ -289,7 +291,7 @@ export function HandRecorder({
               <Label>מי השתתף ומה הייתה התוצאה?</Label>
               <div className="flex flex-col gap-2">
                 {players.map((player) => {
-                  const playerDraft = draft[player.id] ?? { included: false, holeCards: [], delta: "" };
+                  const playerDraft = draft[player.id] ?? updateHandPlayerDraft(undefined, {});
                   return (
                     <div key={player.id} className="surface-card rounded-[14px] p-3">
                       <Label className="min-h-12 cursor-pointer gap-3">
@@ -325,7 +327,19 @@ export function HandRecorder({
                                 unavailable={unavailableExcept(playerDraft.holeCards)}
                                 onChange={(holeCards) => updatePlayer(player.id, { holeCards })}
                               />
-                              <Input aria-label={`התוצאה של ${player.name} בשקלים`} className="h-12" dir="ltr" type="text" inputMode="decimal" value={playerDraft.delta} onChange={(event) => updatePlayer(player.id, { delta: event.target.value })} placeholder="+ / − ₪" />
+                              <div className="flex flex-col gap-2">
+                                <ToggleGroup
+                                  type="single"
+                                  value={playerDraft.result}
+                                  onValueChange={(value) => { if (value) updatePlayer(player.id, { result: value as "profit" | "loss" }); }}
+                                  aria-label={`רווח או הפסד של ${player.name}`}
+                                  className="grid w-full grid-cols-2 gap-2"
+                                >
+                                  <ToggleGroupItem value="profit" variant="outline" className="h-12 after:inset-0 data-[state=on]:border-profit data-[state=on]:bg-profit/15 data-[state=on]:text-profit">+ רווח</ToggleGroupItem>
+                                  <ToggleGroupItem value="loss" variant="outline" className="h-12 after:inset-0 data-[state=on]:border-loss data-[state=on]:bg-loss/15 data-[state=on]:text-loss">− הפסד</ToggleGroupItem>
+                                </ToggleGroup>
+                                <Input aria-label={`סכום ${playerDraft.result === "profit" ? "הרווח" : "ההפסד"} של ${player.name} בשקלים`} className="h-12" dir="ltr" type="text" inputMode="decimal" pattern="[0-9]*[.,]?[0-9]*" value={playerDraft.delta} onChange={(event) => updatePlayer(player.id, { delta: event.target.value })} placeholder="סכום בשקלים" />
+                              </div>
                             </div>
                           </motion.div>
                         )}
@@ -338,9 +352,9 @@ export function HandRecorder({
             {includedPlayers.length > 0 && (
               <div className="flex flex-col gap-2">
                 <Label>מי לקח את היד?</Label>
-                <ToggleGroup type="single" value={winnerPlayerId} onValueChange={setWinnerPlayerId} className="w-full flex-wrap justify-start">
+                <ToggleGroup type="single" value={winnerId} onValueChange={setWinnerPlayerId} className="w-full flex-wrap justify-start">
                   {includedPlayers.map((player) => (
-                    <ToggleGroupItem key={player.id} value={player.id} aria-label={`בחירת ${player.name} כזוכה`} className="min-h-12">
+                    <ToggleGroupItem key={player.id} value={player.id} aria-label={`בחירת ${player.name} כזוכה`} variant="outline" className="min-h-12 data-[state=on]:border-[var(--amber-400)] data-[state=on]:text-[var(--amber-400)]">
                       <CrownIcon aria-hidden="true" /> {player.name}
                     </ToggleGroupItem>
                   ))}

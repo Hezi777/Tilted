@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   allSeatsDone,
-  buildCashoutFlushBody,
   countState,
   nextCountDoneAt,
+  remainingToCountLabel,
 } from "@/lib/cashout-completion";
 
 const now = () => "2026-09-19T20:00:00.000Z";
@@ -82,29 +82,17 @@ describe("allSeatsDone (the close gate)", () => {
   });
 });
 
-describe("buildCashoutFlushBody (the unmount debounce flush)", () => {
-  it("flushes the exact pending chip counts, not a stale saved value", () => {
-    const player = { id: "p1", chipCounts: { red: 3, blue: 1 }, cashOut: 4_500 };
-    expect(buildCashoutFlushBody(player, true)).toEqual({
-      playerId: "p1",
-      chipCounts: { red: 3, blue: 1 },
-      early: false,
-      done: false,
-    });
+describe("remainingToCountLabel", () => {
+  it("is null when nobody is left", () => {
+    expect(remainingToCountLabel(0)).toBeNull();
   });
 
-  it("flushes the plain amount when the table has no chip set", () => {
-    const player = { id: "p2", chipCounts: {}, cashOut: 7_000 };
-    expect(buildCashoutFlushBody(player, false)).toEqual({
-      playerId: "p2",
-      amount: 7_000,
-      early: false,
-      done: false,
-    });
+  it("uses the singular noun for one seat", () => {
+    expect(remainingToCountLabel(1)).toBe("עוד שחקן אחד לספור");
   });
 
-  it("never flushes done: true -- an unmount is not the explicit finish tap", () => {
-    const player = { id: "p3", chipCounts: { red: 0 }, cashOut: 0 };
-    expect(buildCashoutFlushBody(player, true).done).toBe(false);
+  it("uses a number before the plural from two up", () => {
+    expect(remainingToCountLabel(2)).toBe("עוד 2 שחקנים לספור");
+    expect(remainingToCountLabel(9)).toBe("עוד 9 שחקנים לספור");
   });
 });

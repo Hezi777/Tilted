@@ -224,6 +224,16 @@ the existing `.felt-panel` glow still applied over it, so the violet light stays
 rather than being baked into a file — if the accent ever moves, the table follows without
 regenerating art.
 
+### Live table — `public/art/table-oval.webp` — 2026-10-03
+
+The live screen draws `PokerTableOval` on top of this file. It is the generation the owner attached
+to the request, not one of the prompts above: 1024 x 1536, a top-down stadium with
+a leather rail and stitching, true alpha outside the rail, and **no text or markings baked
+in**. Everything that reads as a marking is a live overlay: the "Tilted Poker" lockup and the
+logo (`public/art/logo.svg`) in the middle, the pot, and the two card-back guides in front of
+each seat. Seats sit on the rail, so changing the art's rail width means retuning `RAIL_INSET`
+and `FELT_INSET` in `src/lib/oval-seat-layout.ts`. The generation prompt was not saved.
+
 ---
 
 ## Pot stack and playing cards

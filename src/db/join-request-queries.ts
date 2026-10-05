@@ -28,6 +28,7 @@ import {
   type GameStatus,
 } from "@/lib/authz";
 import { buildKnockNotificationPayload } from "@/lib/push-payload";
+import { resolveSeatActor } from "@/db/cashout-queries";
 
 /**
  * The host of a live table, or a refusal.
@@ -113,6 +114,10 @@ export async function requestToJoin(
     .limit(1);
   if (seat) return { state: "seated", gameId: game.id };
 
+  if (await resolveSeatActor(game.id, personId)) {
+    return { state: "seated", gameId: game.id };
+  }
+
   // Knocking again after a refusal clears the refusal -- that is what makes this "not
   // now" rather than a ban, and it puts the row back in front of the host.
   await db
@@ -185,6 +190,10 @@ export async function getJoinStanding(
     )
     .limit(1);
   if (seat) return { state: "seated", gameId: game.id };
+
+  if (await resolveSeatActor(game.id, personId)) {
+    return { state: "seated", gameId: game.id };
+  }
 
   // The seat check runs first on purpose: someone already seated stays seated even
   // after the night moves to settling, and should be let through to the table rather
