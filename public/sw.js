@@ -17,7 +17,7 @@
  * cached page is one player's numbers waiting to be served to whoever opens the app on
  * that phone next. A stale ledger is worse than no ledger.
  */
-const CACHE = "tilted-shell-v1";
+const CACHE = "tilted-shell-v2";
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/art/icon-192.png", "/art/logo.svg"];
 

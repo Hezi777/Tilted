@@ -70,6 +70,13 @@ export const metadata: Metadata = {
       { url: "/art/icon-512.png", sizes: "512x512", type: "image/png" },
     ],
   },
+  openGraph: {
+    type: "website",
+    title: "Tilted Poker",
+    description: "ניהול כניסות, ריביי וסגירת חשבון בערב פוקר ביתי",
+    images: [{ url: "/art/og.jpg", width: 1200, height: 630, alt: "Tilted Poker" }],
+  },
+  twitter: { card: "summary_large_image", images: ["/art/og.jpg"] },
   appleWebApp: {
     capable: true,
     title: "Tilted",

@@ -13,7 +13,7 @@ The three platforms want different things and none of them is the default:
              clips to a circle, a squircle or a square depending on the device, and the
              guaranteed-safe region is a circle of 80% diameter. The mark is tall and
              narrow, so fitting its *corners* inside that circle -- not just its height --
-             puts the ceiling at 74%. 72% leaves a hair of margin.
+             puts the ceiling at 68.5%. 68% leaves a hair of margin.
   apple      180, opaque, and declared with a <link>: iOS ignores the manifest entirely,
              and an icon with transparency renders as a black slab. iOS rounds the corners
              itself, so the mark is inset rather than full-bleed.
@@ -67,11 +67,11 @@ if __name__ == "__main__":
     mark = cropped_mark()
     ceiling = maskable_ceiling(mark)
     print(f"mark {mark.size}, maskable ceiling {ceiling:.3f}")
-    assert ceiling > 0.72, "the mark got wider; re-check the maskable coverage"
+    assert ceiling > 0.68, "the mark got wider; re-check the maskable coverage"
 
     for size in (192, 512):
         composite(mark, size, 0.80).save(OUT / f"icon-{size}.png")
-        composite(mark, size, 0.72).save(OUT / f"icon-maskable-{size}.png")
+        composite(mark, size, 0.68).save(OUT / f"icon-maskable-{size}.png")
 
     # iOS rounds the corners itself, so the mark is inset rather than full-bleed.
     composite(mark, 180, 0.72).save(OUT / "apple-touch-icon.png")
