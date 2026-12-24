@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/art/icon-512.png" width="96" alt="Tilted app icon">
+  <img src="public/art/icon-512.png" width="128" alt="Tilted app icon">
 </p>
 
 <h1 align="center">Tilted</h1>
@@ -9,12 +9,25 @@
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Next.js_16-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js 16">
+  <img src="https://img.shields.io/badge/React_19-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React 19">
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS">
+  <img src="https://img.shields.io/badge/Neon-00E599?style=for-the-badge&logo=neon&logoColor=black" alt="Neon">
+  <img src="https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white" alt="Vercel">
+</p>
+
+<p align="center">
   <a href="https://tilted-poker.vercel.app">Live app</a> ·
   <a href="docs/poker-night-spec.md">Product spec</a> ·
   <a href="docs/design-system.md">Design system</a>
 </p>
 
-![Tilted link preview with the app name and logo](public/art/og.jpg)
+<p align="center">
+  <img src="docs/screenshots/live-table.webp" width="250" alt="The live poker table with every player and the pot">
+  <img src="docs/screenshots/settlement.webp" width="250" alt="Who pays whom at the end of the night">
+  <img src="docs/screenshots/summary.webp" width="250" alt="The night summary with a podium">
+</p>
 
 Rebuys happen all night, and at 2am somebody has to work out who owes what. With Tilted, everyone logs their own rebuys from their phone, the chips are counted against the pot, and the app works out who pays whom.
 
@@ -70,7 +83,15 @@ Run `pnpm verify` before a change is done. It runs the type check, lint, tests a
 
 ## Tech stack
 
-Next.js 16, React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Drizzle ORM, Neon Postgres and Neon Auth, Zod, Web Push, Vitest. Hosted on Vercel.
+| Layer | Technology |
+|---|---|
+| Framework | Next.js 16 (App Router), React 19, TypeScript |
+| Interface | Tailwind CSS v4, shadcn/ui, Framer Motion, Vaul, Sonner |
+| Data | Neon serverless Postgres, Drizzle ORM, Zod |
+| Sign-in | Neon Auth: email and password, Google, one-time codes |
+| Notifications | Web Push |
+| Testing | Vitest, plus integration tests on a separate Neon branch |
+| Hosting | Vercel |
 
 ## Project structure
 
